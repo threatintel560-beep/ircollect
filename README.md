@@ -53,6 +53,17 @@ connection tables, DNS caches, browser history and logs. Hits go into
 The text menu (`ircollect collect`) and flags stay available for headless
 servers, ESXi, SSH sessions and scripted collection.
 
+## Full captures and Mulder (collector+mulder)
+
+- `ircollect acquire list|disk|memory|pcap` (and GUI step 6) takes raw disk
+  images, memory dumps (bundled WinPmem / AVML) and packet captures (built-in
+  pktmon / tcpdump / pktcap-uw), each in its own folder with `acquisition.json`.
+- `ircollect mulder-prep --out DIR <store|zip|acquisition>...` builds a
+  verified evidence folder for [Mulder](https://github.com/calebevans/mulder).
+  `integrations/mulder/` adds Mulder tools for triage evidence (loose hives,
+  text output, scan findings, custody checks). See
+  `integrations/mulder/README.md` and user guide sections 19–20.
+
 ## How evidence is tied to a machine
 
 * **Source ID.** Each source gets an ID derived from hardware and OS

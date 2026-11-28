@@ -11,7 +11,7 @@ import (
 )
 
 // Version of the collector, stamped into every manifest.
-var Version = "0.2.0"
+var Version = "0.3.0-collector+mulder"
 
 // Source kinds.
 const (
@@ -183,6 +183,55 @@ type Manifest struct {
 
 // ManifestSchema identifies the manifest format.
 const ManifestSchema = "ircollect/manifest/v1"
+
+// AcquisitionSchema identifies an acquisition record.
+const AcquisitionSchema = "ircollect/acquisition/v1"
+
+// Acquisition describes a large capture (disk image, memory dump, packet
+// capture). These are too big for a zip package, so they are written as
+// plain files in their own folder with acquisition.json beside them, tied to
+// the same source ID as the triage package.
+type Acquisition struct {
+	Schema      string       `json:"schema"`
+	ToolVersion string       `json:"tool_version"`
+	ToolSHA256  string       `json:"tool_sha256,omitempty"`
+	Case        string       `json:"case"`
+	Operator    string       `json:"operator"`
+	Source      *Fingerprint `json:"source"`
+	Items       []AcqItem    `json:"items"`
+}
+
+// AcqItem is one acquired object.
+type AcqItem struct {
+	Type       string     `json:"type"` // disk | memory | pcap
+	Target     string     `json:"target"`
+	Files      []AcqFile  `json:"files"`
+	Size       int64      `json:"size"`
+	SHA256     string     `json:"sha256,omitempty"` // of the whole image (all parts in order)
+	MD5        string     `json:"md5,omitempty"`
+	Tool       string     `json:"tool"`
+	ToolSHA256 string     `json:"tool_sha256,omitempty"`
+	Command    string     `json:"command,omitempty"`
+	Started    time.Time  `json:"started"`
+	Ended      time.Time  `json:"ended"`
+	Complete   bool       `json:"complete"`
+	Error      string     `json:"error,omitempty"`
+	BadRanges  []ByteSpan `json:"unreadable_ranges,omitempty"` // zero-filled in the image
+	Notes      []string   `json:"notes,omitempty"`
+}
+
+// AcqFile is one file of an acquisition (an image may be split).
+type AcqFile struct {
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+// ByteSpan is a byte range in a source device.
+type ByteSpan struct {
+	Offset int64 `json:"offset"`
+	Length int64 `json:"length"`
+}
 
 // LedgerEntry is one line in the server's tamper-evident receipt ledger.
 type LedgerEntry struct {

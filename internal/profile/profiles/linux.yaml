@@ -346,7 +346,7 @@ categories:
       - id: avml
         name: AVML
         type: tool
-        tool: ['avml', 'avml/avml']
+        tool: ['avml/avml', 'avml/avml-aarch64', 'avml']
         args: '{out}/memory.lime'
 
   - id: uac

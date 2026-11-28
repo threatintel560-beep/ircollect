@@ -1,4 +1,4 @@
-VERSION ?= 0.2.0
+VERSION ?= 0.3.0-collector+mulder
 LDFLAGS := -s -w -X ircollect/internal/model.Version=$(VERSION)
 TARGETS := windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/arm64 darwin/amd64
 

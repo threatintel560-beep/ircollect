@@ -134,6 +134,17 @@ func TestGUIEndToEnd(t *testing.T) {
 		t.Fatalf("arbitrary path was accepted: %v selected", n)
 	}
 
+	// Acquisition endpoints only accept disks and interfaces the collector listed.
+	if code, m, _ := call("POST", "/api/acquire/disk", "testtoken", "", map[string]any{"device": "/etc/passwd"}); code != 400 {
+		t.Fatalf("arbitrary disk path accepted: %v", m)
+	}
+	if code, m, _ := call("POST", "/api/acquire/pcap", "testtoken", "", map[string]any{"iface": "evil;rm -rf", "minutes": 1}); code != 400 {
+		t.Fatalf("arbitrary interface accepted: %v", m)
+	}
+	if _, st, _ := call("GET", "/api/state", "testtoken", "", nil); st["acquire"] == nil {
+		t.Fatal("acquire state missing")
+	}
+
 	// Collect.
 	if code, m, _ := call("POST", "/api/collect", "testtoken", "", map[string]any{}); code != 200 {
 		t.Fatalf("collect: %v", m)

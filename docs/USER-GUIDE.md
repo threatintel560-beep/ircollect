@@ -1,6 +1,6 @@
 # ircollect User Guide
 
-Version 0.2.0 · for incident responders, field operators and lab analysts
+Version 0.3.0 (collector+mulder) · for incident responders, field operators and lab analysts
 
 ---
 
@@ -24,6 +24,8 @@ Version 0.2.0 · for incident responders, field operators and lab analysts
 16. [Troubleshooting](#16-troubleshooting)
 17. [Command reference](#17-command-reference)
 18. [Known limits](#18-known-limits)
+19. [Full captures: disk images, memory, packets](#19-full-captures-disk-images-memory-packets)
+20. [Analysing with Mulder](#20-analysing-with-mulder)
 
 ---
 
@@ -286,7 +288,7 @@ The GUI listens only on this computer's loopback address and needs the random
 code in the address. Nothing is reachable from the network. If the browser
 doesn't open, copy the address into one.
 
-The left side shows six steps. A tick marks completed steps, and you can move
+The left side shows seven steps. A tick marks completed steps, and you can move
 between them in any order. The job status and the **Close collector** button
 are at the bottom left.
 
@@ -443,7 +445,21 @@ hour for a large file server.
 > A match is a lead, not a verdict. Security tools, exploit collections and
 > pentest material match rules too. Note the context in your case file.
 
-### 5.7 Step 6: Collect and send
+### 5.7 Step 6: Disk, memory, network
+
+Full captures, for when triage isn't enough. See
+[section 19](#19-full-captures-disk-images-memory-packets) for details.
+
+- **Disk image:** pick a disk from the list (the system disk is marked),
+  optionally a split size, and whether to verify after writing.
+- **Memory:** one button, when a memory tool is available for this OS.
+- **Packet capture:** interface, duration and size limit.
+
+Each capture goes into its own folder next to the package, with
+`acquisition.json`. Captures are **not uploaded**; carry them on an encrypted
+drive.
+
+### 5.8 Step 7: Collect and send
 
 The summary shows how many categories, user files and scan matches are
 selected, and the case ID.
@@ -1084,6 +1100,8 @@ ircollect serve    --store DIR --token T [--listen :8443] [--hosts h1,h2] [--max
 ircollect push     <package.zip>... [flags]
 ircollect verify   <store folder | package.zip>...
 ircollect decode   <file.ircq> <output file>
+ircollect acquire  list | disk --device D [--split-gb N] [--verify] | memory | pcap [--iface I] [--duration 10m] [--max-mb 2048]
+ircollect mulder-prep --out DIR [--decode] [--copy] [--briefing F] [--questions F] [--force] <store|zip|acquisition folder>...
 ircollect fingerprint [--json]     How this machine is identified and which categories apply
 ircollect profiles [--all] [--profiles-dir DIR]
 ircollect version
@@ -1146,3 +1164,128 @@ it finds problems.
 | Encryption | Packages are protected in transit (pinned TLS) but not encrypted at rest. Use encrypted storage on the server and for transport. |
 | THOR Lite | Not bundled (licence). Its flags in the profiles must be checked against your version. |
 | M365 | Cmdlet names follow Microsoft-Extractor-Suite and may change between versions. |
+
+---
+
+## 19. Full captures: disk images, memory, packets
+
+Triage packages hold logs and artifacts. When you need everything (deleted
+files, unallocated space, injected code, raw traffic), take a full capture.
+Captures are written as plain files in their own folder next to the
+packages:
+
+```
+ircollect-output/
+  ACME-2026-014_FIN-WS-042_src-7a1c…_20261128T101533Z.zip              triage package
+  ACME-2026-014_FIN-WS-042_src-7a1c…_20261128T104210Z_acq-disk/        full capture
+    disk-PhysicalDrive0.dd          (or .001, .002, … when split)
+    acquisition.json                source fingerprint, hashes, tool, timings, unreadable ranges
+    acquisition.json.sha256
+```
+
+They carry the same source ID as the package. They are **not uploaded** to
+the case server, because they are too large. Carry them on an encrypted
+drive and check them in the lab with `ircollect verify <folder>`.
+
+### 19.1 List what can be captured
+
+```
+sudo ./ircollect acquire list
+```
+
+Shows the disks (with the system disk marked), whether a memory tool is
+available, and the capture interfaces.
+
+### 19.2 Disk image
+
+```
+sudo ./ircollect acquire disk --device /dev/sda --out /mnt/evidence-drive
+ircollect.exe acquire disk --device \\.\PhysicalDrive1 --split-gb 4 --verify --out E:\evidence
+```
+
+| How | Detail |
+|---|---|
+| Engine | Native raw (dd) imager built into ircollect; no third-party tool |
+| Hashes | MD5 and SHA-256 of the whole image, plus SHA-256 of each part |
+| Bad sectors | A failing read is retried sector by sector; unreadable sectors are zero-filled and their offsets listed in `acquisition.json` |
+| `--split-gb N` | Parts of N GB (`.001`, `.002`, …): use 4 for FAT32 drives |
+| `--verify` | Re-reads the written image and compares hashes |
+| Space check | Refuses to start if the output drive has less free space than the disk |
+
+Write the image to a **different** drive from the one being imaged.
+
+| Platform | Device names | Notes |
+|---|---|---|
+| Windows | `\\.\PhysicalDriveN` | Run as administrator |
+| Linux | `/dev/sda`, `/dev/nvme0n1`, `/dev/dm-N` | Run as root |
+| macOS | `/dev/rdiskN` | Internal Apple SSDs are hardware-encrypted, so a raw image is ciphertext. Prefer logical collection. |
+| ESXi | `/vmfs/devices/disks/naa.*` | Imaging a datastore disk copies every VM on it |
+
+### 19.3 Memory
+
+```
+sudo ./ircollect acquire memory
+```
+
+| Platform | Tool (bundled in the kit) | Output |
+|---|---|---|
+| Windows x64 | WinPmem (`winpmem_mini_x64_rc2.exe`, Apache-2.0) | `memory.raw` |
+| Linux x64 / ARM | AVML v0.21.0 (MIT, static build) | `memory.lime` (LiME; Volatility 3 reads it) |
+| macOS | none | No supported free tool for current macOS |
+| Windows on ARM | none | No ARM build of WinPmem |
+| ESXi | none | For a VM, take a snapshot with memory and collect the `.vmem` / `.vmsn` files |
+
+The output folder needs free space at least equal to the installed RAM.
+Capture memory **first**, before other collection changes it.
+
+### 19.4 Packet capture
+
+```
+sudo ./ircollect acquire pcap --iface any --duration 30m --max-mb 4096
+```
+
+Uses the operating system's own capture tool; nothing is installed.
+
+| Platform | Tool | Output | Notes |
+|---|---|---|---|
+| Windows 10 2004+ | `pktmon` | `capture.pcapng` (+ `.etl`) | Captures all adapters. The size limit is circular, so the newest traffic is kept. |
+| Linux | `tcpdump` | `capture.pcap` | If tcpdump isn't installed, capture on a tap or SPAN port instead |
+| macOS | `tcpdump` | `capture.pcap` | Default: the interface of the default route |
+| ESXi | `pktcap-uw` | `capture.pcap` | `vmk0` (management) by default, or a `vmnic` uplink |
+
+The capture stops at whichever comes first: the duration, the size limit, or
+**Stop**.
+
+---
+
+## 20. Analysing with Mulder
+
+[Mulder](https://github.com/calebevans/mulder) is an autonomous investigation
+agent: 1st place in the SANS Find Evil! 2026 hackathon. ircollect prepares
+verified evidence for it and adds Mulder tools for triage-style evidence. Full
+details: `integrations/mulder/README.md` in the source.
+
+1. **In the lab, verify the evidence:** `ircollect verify /evidence/ACME-2026-014`.
+2. **Build the Mulder evidence folder:**
+   ```
+   ircollect mulder-prep --out /cases/ACME/mulder-evidence \
+       --questions questions.txt /evidence/ACME-2026-014 /drives/ACME-acquisitions
+   ```
+   - It verifies everything again and stops if anything changed.
+   - It lays out one folder per system: `evtx/`, `registry/`, `output/`,
+     `fs/`, `browser/`, `quarantine/`, `disk/`, `memory/`, `network/`.
+   - It writes `MULDER.md` (the briefing Mulder reads), `ircollect-index.json`
+     (every file traced to its verified package), `RUN-MULDER.txt` and
+     `litellm-local.yaml`.
+3. **Install the extension into Mulder once:**
+   `integrations/mulder/install.sh <mulder checkout>`, then rebuild Mulder.
+4. **Run Mulder** as described in `RUN-MULDER.txt`: with the Anthropic API,
+   or with local GLM / DeepSeek through `--proxy-config litellm-local.yaml`.
+5. **Check every finding before it goes into a report.** For each cited
+   path, `ircollect_custody` (inside Mulder) or `ircollect-index.json` gives
+   the system, the package, the original path, and whether the file still
+   matches the recorded hash.
+
+> `quarantine/` holds restored, possibly malicious files. Keep the evidence
+> folder inside an isolated analysis environment.
+

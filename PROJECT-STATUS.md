@@ -1,6 +1,31 @@
 # ircollect: Project Status
 
-**Snapshot:** 2026-11-28 · version **0.2.0** · git tag `v0.2.0-docs`
+**Stage: collector+mulder** · version **0.3.0-collector+mulder** · branch `collector-mulder` · tag `v0.3.0-collector-mulder`
+
+Earlier stage (collector only) is preserved as tag `v0.2.0-docs` and in the
+backup zip `~/Backups/ircollect/ircollect-v0.2.0-snapshot-2026-11-28.zip`
+(not modified since).
+
+---
+
+## What changed in the collector+mulder stage
+
+| Feature | Status |
+|---|---|
+| **Full captures** (`ircollect acquire`, GUI step 6): native raw disk imager (MD5 + SHA-256, split parts, zero-filled bad sectors with offsets, verify-after-write, free-space check); memory via bundled WinPmem (Windows x64) and AVML (Linux x64/ARM); packet capture via pktmon / tcpdump / pktcap-uw | Done. Imager tested (incl. simulated bad sectors); disk listing tested on macOS; memory and pcap not run here (need root / Windows / Linux) |
+| Acquisition records (`acquisition.json` + `.sha256`), `ircollect verify` on acquisition folders | Done; tamper detection tested |
+| Kits now bundle WinPmem v4.0.rc1 and AVML v0.21.0, pinned and checksum-locked | Done |
+| **Mulder adapter** (`ircollect mulder-prep`): verifies first, lays out one folder per system the way Mulder's catalog expects, restores neutralised files, hard-links large images, writes `MULDER.md`, `ircollect-index.json`, `RUN-MULDER.txt`, `litellm-local.yaml` | Done; tested on synthetic Windows evidence and on the real macOS package + a disk image |
+| **Mulder extension** (`integrations/mulder/`): `ircollect_sources`, `index_ircollect_hives`, `index_ircollect_text`, `index_ircollect_findings`, `ircollect_custody`, plus `install.sh` | Done; tested in a real Mulder environment (CaseDB + Mulder `search`); Mulder's full suite still passes with it (2,472 passed; 3 radare2 live tests fail with or without it) |
+| Docs: user guide sections 19 (captures) and 20 (Mulder), `integrations/mulder/README.md` | Done |
+
+Not done in this stage: running Mulder end-to-end with a model on prepared
+evidence (needs a model endpoint: Anthropic API or local GLM / DeepSeek, and
+Mulder's forensic toolchain in its container).
+
+---
+
+## Earlier stage (v0.2.0) for reference
 
 ---
 
@@ -126,7 +151,14 @@ snapshot.
 
 ---
 
-## Next steps (in suggested order)
+## Next steps (in suggested order, updated for collector+mulder)
+
+0. **Run Mulder end to end** on `mulder-prep` output: build the
+   `mulder-ircollect` container, run one case with the Anthropic API and one
+   with local GLM 5.3 / DeepSeek V4.1 Flash, and score both on
+   `~/find-evil-challenge` (its logs need a small converter into the evidence
+   layout).
+
 
 1. **Test on Windows.** In a Windows 10/11 and Server 2019/2022 VM: the GUI,
    UAC restart, shadow copies, Mark-of-the-Web, every Windows category, a DC

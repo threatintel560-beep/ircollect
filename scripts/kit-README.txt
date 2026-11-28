@@ -14,13 +14,15 @@ Start
 
 Full instructions: USER-GUIDE.md in this folder.
 
-In the browser you go through six steps:
+In the browser you go through seven steps:
   1 Case details     case ID, your name, case server address, token and pin
   2 This machine     how it was identified; restart as administrator
   3 What to collect  tick categories and items; estimate sizes first
   4 User files       Downloads, Desktop, attachments: pick which files to copy
   5 Threat scan      YARA + IOC sweep; pick which matches to include
-  6 Collect and send build the package, then send it or keep it here
+  6 Disk, memory,    full disk image, memory dump, packet capture
+    network          (saved in their own folder; carry them on a drive)
+  7 Collect and send build the package, then send it or keep it here
 
 Nothing leaves the machine until you press "Send to case server".
 Possibly malicious files are stored neutralised (.ircq) so antivirus does not

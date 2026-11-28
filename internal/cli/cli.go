@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/term"
 
+	"ircollect/internal/acquire"
 	"ircollect/internal/cloud"
 	"ircollect/internal/collect"
 	"ircollect/internal/fingerprint"
@@ -105,6 +106,8 @@ Usage:
   ircollect serve [flags]            Run the case server that receives packages
   ircollect push <package.zip>...    Upload packages that could not be sent at collection time
   ircollect verify <zip|store dir>   Re-check package and ledger hashes (run this in the lab)
+  ircollect acquire list|disk|memory|pcap  Disk images, memory dumps, packet captures
+  ircollect mulder-prep <store|zip|acq>... Build a Mulder evidence folder from verified evidence
   ircollect decode <file.ircq> <out> Restore a neutralised (possibly malicious) file in the lab
   ircollect fingerprint              Show how this machine is identified, without collecting
   ircollect profiles [--all]         List what can be collected
@@ -303,6 +306,10 @@ func Run(args []string) int {
 		err = runPush(args)
 	case "verify":
 		return runVerify(args)
+	case "acquire":
+		err = runAcquire(args)
+	case "mulder-prep":
+		err = runMulderPrep(args)
 	case "fingerprint":
 		err = runFingerprint(args)
 	case "profiles":
@@ -817,7 +824,20 @@ func runVerify(args []string) int {
 			r.Problems = append(r.Problems, err.Error())
 			continue
 		}
-		if fi.IsDir() {
+		if fi.IsDir() && acquire.IsAcquisitionDir(p) {
+			rec, probs, err := acquire.Verify(p)
+			if err != nil {
+				r.Problems = append(r.Problems, p+": "+err.Error())
+				continue
+			}
+			for _, it := range rec.Items {
+				r.Artifacts += len(it.Files)
+			}
+			r.Packages++
+			for _, x := range probs {
+				r.Problems = append(r.Problems, filepath.Base(p)+": "+x)
+			}
+		} else if fi.IsDir() {
 			transport.VerifyStore(p, &r)
 		} else {
 			transport.VerifyPackage(p, "", &r)

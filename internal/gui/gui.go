@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"ircollect/internal/acquire"
 	"ircollect/internal/collect"
 	"ircollect/internal/fingerprint"
 	"ircollect/internal/model"
@@ -75,6 +76,10 @@ type App struct {
 	scanSel map[string]bool
 
 	estimates map[string]estimate
+
+	disks    []acquire.Disk
+	disksErr string
+	acqs     []acqView
 
 	job     jobState
 	logs    []string
@@ -130,6 +135,7 @@ func Run(opt Options) error {
 		a.catOn[c.Key()] = c.Category.Default
 	}
 	a.loadKit()
+	go a.refreshDisks()
 
 	ln, err := net.Listen("tcp", opt.Listen)
 	if err != nil {
@@ -157,6 +163,10 @@ func Run(opt Options) error {
 	api("/api/push", a.apiPush)
 	api("/api/log", a.apiLog)
 	api("/api/elevate", a.apiElevate)
+	api("/api/acquire/disk", a.apiAcquireDisk)
+	api("/api/acquire/memory", a.apiAcquireMemory)
+	api("/api/acquire/pcap", a.apiAcquirePcap)
+	api("/api/acquire/refresh", a.apiAcquireRefresh)
 	api("/api/quit", a.apiQuit)
 	a.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 
@@ -439,6 +449,7 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) (any, error) {
 		"job":        a.job,
 		"result":     res,
 		"push":       a.push,
+		"acquire":    a.acquireState(),
 		"push_error": a.pushErr,
 		"log_lines":  len(a.logs),
 	}, nil

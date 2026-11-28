@@ -119,6 +119,7 @@ const STEPS = [
   ["choose", "What to collect"],
   ["files", "User files"],
   ["scan", "Threat scan"],
+  ["capture", "Disk, memory, network"],
   ["run", "Collect and send"],
 ];
 let step = (location.hash || "#case").slice(1);
@@ -153,6 +154,7 @@ function stepDone(id) {
     case "choose": return S.categories.some(c => c.on);
     case "files": return S.userfiles.done;
     case "scan": return !!S.scan;
+    case "capture": return (S.acquire.results || []).length > 0;
     case "run": return !!S.result;
   }
 }
@@ -173,7 +175,7 @@ function render() {
   const active = document.activeElement && document.activeElement.id;
   if (active && ["f-case", "f-operator", "f-server", "f-token", "f-pin", "f-days", "u-search", "s-roots"].includes(active) && m.dataset.step === step) return; // don't clobber typing
   m.dataset.step = step;
-  m.innerHTML = ({ case: vCase, machine: vMachine, choose: vChoose, files: vFiles, scan: vScan, run: vRun })[step]();
+  m.innerHTML = ({ case: vCase, machine: vMachine, choose: vChoose, files: vFiles, scan: vScan, capture: vCapture, run: vRun })[step]();
   window.scrollTo(0, keepScroll);
   if (step === "run") { const lg = document.getElementById("log"); if (lg) lg.scrollTop = lg.scrollHeight; }
 }
@@ -337,7 +339,57 @@ function vScan() {
   ${results}`;
 }
 
-/* ---------- step 6 ---------- */
+/* ---------- step 6: full captures ---------- */
+function vCapture() {
+  const A = S.acquire || {}, busy = S.job.running;
+  const running = busy && ["disk image", "memory capture", "packet capture"].includes(S.job.name);
+  const disks = A.disks || [];
+  const res = A.results || [];
+  return `<h1>Disk, memory, network</h1>
+  <p class="lede">Full captures for when triage is not enough: a raw disk image, a memory dump, or a packet capture. They are written as plain files in their own folder next to the package, with hashes in acquisition.json and the same source ID. They are too large to upload: carry them to the lab on an encrypted drive. Mulder and other forensic tools read these formats directly.</p>
+  <div class="msg ${A.free_bytes ? "ok" : "warn"}">Output: ${esc(A.out)} · ${A.free_bytes ? size(A.free_bytes) + " free" : "free space unknown"}. Write images to an external drive, not to the disk being imaged.</div>
+  ${running ? `<div class="card"><div class="row"><span class="spin"></span> ${esc(S.job.name)} in progress… <button class="btn danger" id="cancel" type="button">Stop</button></div><div class="log" style="height:130px">${esc(logLines.filter(l => l.includes("acquire:")).slice(-8).join("\n"))}</div></div>` : ""}
+  <div class="card">
+    <h2>Disk image</h2>
+    ${A.disks_error ? `<div class="msg warn">Could not list disks: ${esc(A.disks_error)}</div>` : ""}
+    ${disks.length ? `<div class="tablewrap" style="max-height:none"><table><thead><tr><th></th><th>Disk</th><th>Size</th><th>Model</th><th>Notes</th></tr></thead><tbody>
+      ${disks.map((d, i) => `<tr><td><input type="radio" name="disk" value="${esc(d.path)}" ${i === 0 ? "checked" : ""} aria-label="${esc(d.path)}"></td>
+        <td class="path">${esc(d.path)}</td><td class="num">${size(d.size)}</td><td>${esc(d.model || "")}</td>
+        <td>${d.system ? `<span class="chip warning">system disk</span> ` : ""}${d.removable ? `<span class="chip">removable</span> ` : ""}<span class="muted">${esc(d.note || "")}</span></td></tr>`).join("")}
+    </tbody></table></div>` : `<p class="muted">No disks listed${S.fingerprint.is_admin ? "" : " (administrator rights may be needed)"}.</p>`}
+    <div class="row">
+      <label class="f" style="max-width:200px">Split into parts of (GB, 0 = one file)<input type="number" id="a-split" min="0" max="1024" value="0"></label>
+      <label class="row" style="font-size:13px;align-self:end"><input type="checkbox" id="a-verify" checked> Re-read and verify after writing</label>
+      <button class="btn primary" id="a-disk" type="button" style="align-self:end" ${busy || !disks.length ? "disabled" : ""}>Image selected disk</button>
+      <button class="btn" id="a-refresh" type="button" style="align-self:end">Refresh list</button>
+    </div>
+    <div class="muted" style="font-size:12.5px">Raw (dd) image with MD5 and SHA-256. Unreadable sectors are zero-filled and their offsets recorded. Use split size 4 for FAT32 drives.</div>
+  </div>
+  <div class="card">
+    <h2>Memory</h2>
+    ${A.memory_tool ? `<p>Ready: <span style="font-family:var(--mono);font-size:12px">${esc(A.memory_tool)}</span>. Needs free space equal to the installed RAM.</p>
+      <div class="row"><button class="btn primary" id="a-mem" type="button" ${busy ? "disabled" : ""}>Capture memory</button></div>`
+      : `<div class="msg warn">Not available: ${esc(A.memory_unavailable)}</div>`}
+  </div>
+  <div class="card">
+    <h2>Packet capture</h2>
+    <div class="row">
+      <label class="f" style="max-width:220px">Interface<select id="a-iface">${(A.interfaces || []).map(i => `<option ${i === A.default_iface ? "selected" : ""}>${esc(i)}</option>`).join("")}</select></label>
+      <label class="f" style="max-width:150px">Duration (minutes)<input type="number" id="a-min" min="1" max="1440" value="10"></label>
+      <label class="f" style="max-width:150px">Stop at (MB)<input type="number" id="a-max" min="10" max="65536" value="2048"></label>
+      <button class="btn primary" id="a-pcap" type="button" style="align-self:end" ${busy || !(A.interfaces || []).length ? "disabled" : ""}>Start capture</button>
+    </div>
+    <div class="muted" style="font-size:12.5px">Uses the system's own tool: pktmon (Windows 10 2004+), tcpdump (Linux, macOS) or pktcap-uw (ESXi). Nothing is installed.</div>
+  </div>
+  ${res.length ? `<div class="card"><h2>Captures this session</h2><table><thead><tr><th>Type</th><th>Target</th><th>Size</th><th>Result</th></tr></thead><tbody>
+    ${res.map(r => `<tr><td>${esc(r.type)}</td><td class="path">${esc(r.target)}</td><td class="num">${size(r.size)}</td>
+      <td>${r.complete ? `<span class="chip ok">complete</span>` : `<span class="chip alert">incomplete</span> ${esc(r.error || "")}`}
+      <div class="muted" style="font-family:var(--mono);font-size:10.5px">${esc(r.sha256 || "")}</div><div class="muted" style="font-size:11.5px">${esc(r.dir)}</div>
+      ${(r.notes || []).map(n => `<div class="muted" style="font-size:11.5px">${esc(n)}</div>`).join("")}</td></tr>`).join("")}
+  </tbody></table></div>` : ""}`;
+}
+
+/* ---------- step 7 ---------- */
 function vRun() {
   const cats = S.categories.filter(c => c.on);
   const r = S.result, running = S.job.running && S.job.name === "collection", uploading = S.job.running && S.job.name === "upload";
@@ -404,6 +456,15 @@ document.addEventListener("click", async (ev) => {
         probe(); return;
       }
       case "estimate": await api("/api/estimate", {}); return refresh();
+      case "a-refresh": await api("/api/acquire/refresh", {}); return refresh();
+      case "a-disk": {
+        const dev = (document.querySelector("input[name=disk]:checked") || {}).value;
+        if (!dev) return;
+        if (!confirm("Image " + dev + "? Make sure the output folder is on a different, large enough drive.")) return;
+        await api("/api/acquire/disk", { device: dev, split_gb: +document.getElementById("a-split").value, verify: document.getElementById("a-verify").checked }); return refresh();
+      }
+      case "a-mem": await api("/api/acquire/memory", {}); return refresh();
+      case "a-pcap": await api("/api/acquire/pcap", { iface: document.getElementById("a-iface").value, minutes: +document.getElementById("a-min").value, max_mb: +document.getElementById("a-max").value }); return refresh();
       case "u-find": flash.files = null; await api("/api/userfiles/find", { days: +document.getElementById("u-days").value, max_size_mb: +document.getElementById("u-max").value }); userFiles = null; return refresh();
       case "s-run": {
         window._roots = document.getElementById("s-roots").value.split("\n").map(s => s.trim()).filter(Boolean);
@@ -418,7 +479,7 @@ document.addEventListener("click", async (ev) => {
         await api("/api/quit", {}); document.body.innerHTML = `<main style="padding:40px"><h1>Collector closed</h1><p class="lede">You can close this tab.${S.result ? " The package is at " + esc(S.result.zip) + "." : ""}</p></main>`; return;
     }
   } catch (e) {
-    setFlash({ case: "case", machine: "machine", files: "files", scan: "scan", run: "run" }[step] || "run", "bad", e.message);
+    setFlash({ case: "case", machine: "machine", files: "files", scan: "scan", capture: "capture", run: "run" }[step] || "run", "bad", e.message);
   }
 });
 document.addEventListener("submit", async (ev) => {

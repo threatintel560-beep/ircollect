@@ -13,7 +13,9 @@ set -eu
 YARAX_VERSION="v1.23.0"                                    # released 2026-11-05
 YARAFORGE_TAG="20261115"                                   # rule package, 2026-11-15
 SIGBASE_COMMIT="44e41291758060ee99db6ab9022d8e93f55f5125"  # signature-base, 2026-11-13
-VERSION="${VERSION:-0.2.0}"
+WINPMEM_TAG="v4.0.rc1"                                     # WinPmem, signed winpmem_mini_x64_rc2.exe
+AVML_TAG="v0.21.0"                                         # AVML, released 2026-10-09
+VERSION="${VERSION:-0.3.0-collector+mulder}"
 PLATFORMS="${PLATFORMS:-windows-amd64 windows-arm64 linux-amd64 linux-arm64 darwin-arm64 darwin-amd64}"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -58,6 +60,8 @@ for f in hash-iocs.txt filename-iocs.txt c2-iocs.txt LICENSE; do
   fetch "https://raw.githubusercontent.com/Neo23x0/signature-base/$SIGBASE_COMMIT/$( [ $f = LICENSE ] && echo LICENSE || echo iocs/$f )" "sigbase-$SIGBASE_COMMIT-$f"
 done
 fetch "https://raw.githubusercontent.com/VirusTotal/yara-x/$YARAX_VERSION/LICENSE" "yara-x-$YARAX_VERSION-LICENSE"
+fetch "https://raw.githubusercontent.com/Velocidex/WinPmem/$WINPMEM_TAG/LICENSE" "winpmem-$WINPMEM_TAG-LICENSE"
+fetch "https://raw.githubusercontent.com/microsoft/avml/$AVML_TAG/LICENSE" "avml-$AVML_TAG-LICENSE"
 fetch "https://raw.githubusercontent.com/YARAHQ/yara-forge/$YARAFORGE_TAG/README.md" "yara-forge-$YARAFORGE_TAG-README.md"
 
 RULES_TMP="$DL/rules-$YARAFORGE_TAG"
@@ -84,6 +88,19 @@ for p in $PLATFORMS; do
   cp "$(find "$X" -type f \( -name yr -o -name yr.exe \) | head -1)" "$K/tools/yara-x/yr$ext"
   chmod +x "$K/tools/yara-x/yr$ext" "$K/ircollect$ext" 2>/dev/null || true
 
+  # Memory acquisition tools (no Windows-on-ARM or macOS tool exists)
+  case "$p" in
+    windows-amd64)
+      fetch "https://github.com/Velocidex/WinPmem/releases/download/$WINPMEM_TAG/winpmem_mini_x64_rc2.exe" "winpmem-$WINPMEM_TAG-winpmem_mini_x64_rc2.exe"
+      mkdir -p "$K/tools/winpmem"; cp "$DL/winpmem-$WINPMEM_TAG-winpmem_mini_x64_rc2.exe" "$K/tools/winpmem/winpmem_mini_x64_rc2.exe"
+      cp "$DL/winpmem-$WINPMEM_TAG-LICENSE" "$K/LICENSES/winpmem-Apache-2.0.txt" ;;
+    linux-amd64|linux-arm64)
+      a=avml; [ "$p" = linux-arm64 ] && a=avml-aarch64
+      fetch "https://github.com/microsoft/avml/releases/download/$AVML_TAG/$a" "avml-$AVML_TAG-$a"
+      mkdir -p "$K/tools/avml"; cp "$DL/avml-$AVML_TAG-$a" "$K/tools/avml/$a"; chmod +x "$K/tools/avml/$a"
+      cp "$DL/avml-$AVML_TAG-LICENSE" "$K/LICENSES/avml-MIT.txt" ;;
+  esac
+
   cp "$CORE" "$K/rules/yara/yara-forge-core-$YARAFORGE_TAG.yar"
   for f in hash-iocs.txt filename-iocs.txt c2-iocs.txt; do cp "$DL/sigbase-$SIGBASE_COMMIT-$f" "$K/rules/iocs/$f"; done
   cp "$DL/sigbase-$SIGBASE_COMMIT-LICENSE" "$K/LICENSES/signature-base-DRL-1.1.txt"
@@ -93,6 +110,7 @@ for p in $PLATFORMS; do
   cp "$ROOT/scripts/kit-README.txt" "$K/README.txt"
   cp "$ROOT/scripts/tools-README.txt" "$K/tools/README.txt"
   cp "$ROOT/docs/USER-GUIDE.md" "$K/USER-GUIDE.md"
+  mkdir -p "$K/lab/mulder-extension"; for f in README.md install.sh ircollect.py test_ircollect.py; do cp "$ROOT/integrations/mulder/$f" "$K/lab/mulder-extension/"; done
   cat > "$K/rules/SOURCES.txt" <<EOF
 YARA rules: YARA Forge core package $YARAFORGE_TAG (https://github.com/YARAHQ/yara-forge).
   Each rule keeps the licence of its source repository; see the rule metadata.
