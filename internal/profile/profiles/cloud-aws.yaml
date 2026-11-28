@@ -1,0 +1,135 @@
+id: aws
+name: AWS account
+description: Read-only collection with the aws CLI (SecurityAudit or ReadOnlyAccess policy is enough).
+kind: cloud
+match: [aws]
+categories:
+
+  - id: identity
+    name: IAM
+    description: Users, roles, policies, access keys, credential report
+    default: true
+    items:
+      - id: caller
+        name: Caller identity
+        type: command
+        shell: none
+        cmd: 'aws sts get-caller-identity {var:aws_profile_flag} --output json'
+        out: caller.json
+      - id: auth_details
+        name: Account authorization details (all users, roles, groups, policies)
+        type: command
+        shell: none
+        timeout: 1800
+        cmd: 'aws iam get-account-authorization-details {var:aws_profile_flag} --output json'
+        out: authorization-details.json
+      - id: cred_report_gen
+        name: Generate credential report
+        type: command
+        shell: none
+        cmd: 'aws iam generate-credential-report {var:aws_profile_flag} --output json'
+        out: credential-report-request.json
+      - id: cred_report
+        name: Credential report (base64 CSV)
+        type: command
+        shell: none
+        cmd: 'aws iam get-credential-report {var:aws_profile_flag} --output json'
+        out: credential-report.json
+      - id: identity_providers
+        name: SAML and OIDC identity providers
+        type: command
+        shell: none
+        cmd: 'aws iam list-saml-providers {var:aws_profile_flag} --output json'
+        out: saml-providers.json
+      - id: organization
+        name: Organization
+        type: command
+        shell: none
+        cmd: 'aws organizations describe-organization {var:aws_profile_flag} --output json'
+        out: organization.json
+
+  - id: cloudtrail
+    name: CloudTrail
+    description: Trail configuration and the last 90 days of management events (per region)
+    default: true
+    items:
+      - id: trails
+        name: Trails
+        type: command
+        shell: none
+        cmd: 'aws cloudtrail describe-trails --include-shadow-trails {var:aws_profile_flag} --output json'
+        out: trails.json
+      - id: lookup
+        name: Management events (lookup-events)
+        type: command
+        shell: none
+        per_region: true
+        timeout: 14400
+        cmd: 'aws cloudtrail lookup-events --region {region} --start-time {start} --end-time {end} {var:aws_profile_flag} --output json'
+        out: lookup-events.json
+
+  - id: detections
+    name: Security findings
+    description: GuardDuty detectors and findings, Security Hub status (per region)
+    default: true
+    items:
+      - id: guardduty
+        name: GuardDuty detectors
+        type: command
+        shell: none
+        per_region: true
+        cmd: 'aws guardduty list-detectors --region {region} {var:aws_profile_flag} --output json'
+        out: guardduty-detectors.json
+      - id: securityhub
+        name: Security Hub
+        type: command
+        shell: none
+        per_region: true
+        cmd: 'aws securityhub describe-hub --region {region} {var:aws_profile_flag} --output json'
+        out: securityhub.json
+
+  - id: compute
+    name: Compute and network
+    description: Instances, security groups, VPCs, Lambda functions (per region)
+    default: true
+    items:
+      - id: instances
+        name: EC2 instances
+        type: command
+        shell: none
+        per_region: true
+        cmd: 'aws ec2 describe-instances --region {region} {var:aws_profile_flag} --output json'
+        out: instances.json
+      - id: security_groups
+        name: Security groups
+        type: command
+        shell: none
+        per_region: true
+        cmd: 'aws ec2 describe-security-groups --region {region} {var:aws_profile_flag} --output json'
+        out: security-groups.json
+      - id: vpcs
+        name: VPCs and flow log configuration
+        type: command
+        shell: none
+        per_region: true
+        cmd: 'aws ec2 describe-flow-logs --region {region} {var:aws_profile_flag} --output json'
+        out: flow-logs.json
+      - id: lambda
+        name: Lambda functions
+        type: command
+        shell: none
+        per_region: true
+        cmd: 'aws lambda list-functions --region {region} {var:aws_profile_flag} --output json'
+        out: lambda.json
+
+  - id: storage
+    name: S3
+    description: Buckets (names, for spotting exfiltration targets and trail buckets)
+    default: true
+    items:
+      - id: buckets
+        name: Buckets
+        type: command
+        shell: none
+        cmd: 'aws s3api list-buckets {var:aws_profile_flag} --output json'
+        out: buckets.json

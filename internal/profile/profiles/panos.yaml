@@ -1,0 +1,102 @@
+id: panos
+name: Palo Alto Networks PAN-OS
+description: Firewalls and GlobalProtect gateways. Operational (read-only) commands.
+kind: network
+match: [panos]
+session: interactive
+setup: ['set cli pager off']
+notes:
+  - For a full technical support file, generate and export it from the web UI or with 'request tech-support dump' and scp; it is not pulled automatically.
+categories:
+
+  - id: identity
+    name: Identity and software
+    description: System info, software status, disk usage, files
+    default: true
+    items:
+      - id: info
+        name: show system info
+        type: command
+        cmd: show system info
+      - id: clock
+        name: show clock
+        type: command
+        cmd: show clock
+      - id: software
+        name: Software status
+        type: command
+        cmd: show system software status
+      - id: disk
+        name: Disk usage
+        type: command
+        cmd: show system disk-space
+      - id: files
+        name: Core and system files
+        type: command
+        cmd: show system files
+
+  - id: config
+    name: Configuration
+    description: Running configuration in set format
+    default: true
+    items:
+      - id: running
+        name: show config running
+        type: command
+        timeout: 900
+        cmd: show config running
+
+  - id: access
+    name: Admins, logs and jobs
+    description: Admin sessions, system/config/auth logs, job history
+    default: true
+    items:
+      - id: admins
+        name: Logged-in administrators
+        type: command
+        cmd: show admins all
+      - id: jobs
+        name: Job history
+        type: command
+        cmd: show jobs all
+      - id: log_system
+        name: System log
+        type: command
+        timeout: 600
+        cmd: show log system direction equal backward
+      - id: log_config
+        name: Configuration log
+        type: command
+        timeout: 600
+        cmd: show log config direction equal backward
+      - id: log_auth
+        name: Authentication log
+        type: command
+        timeout: 600
+        cmd: show log auth direction equal backward
+      - id: gp_users
+        name: GlobalProtect users
+        type: command
+        cmd: show global-protect-gateway current-user
+
+  - id: network
+    name: Network state
+    description: Interfaces, routes, ARP, session info
+    default: true
+    items:
+      - id: interfaces
+        name: Interfaces
+        type: command
+        cmd: show interface all
+      - id: routes
+        name: Routing table
+        type: command
+        cmd: show routing route
+      - id: arp
+        name: ARP table
+        type: command
+        cmd: show arp all
+      - id: sessions
+        name: Session information
+        type: command
+        cmd: show session info

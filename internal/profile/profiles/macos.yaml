@@ -1,0 +1,197 @@
+id: macos
+name: macOS host
+description: macOS workstations. Give the terminal Full Disk Access first, or protected files will be unreadable.
+kind: host
+match: [macos]
+categories:
+
+  - id: system
+    name: System information
+    description: Version, hardware, security settings, installed software
+    default: true
+    items:
+      - id: basics
+        name: Version, uptime, time
+        type: command
+        cmd: 'sw_vers; uname -a; uptime; date -u; systemsetup -gettimezone 2>/dev/null; csrutil status; spctl --status; fdesetup status'
+      - id: hardware
+        name: Hardware and software overview
+        type: command
+        cmd: 'system_profiler SPHardwareDataType SPSoftwareDataType'
+      - id: apps
+        name: Installed applications
+        type: command
+        timeout: 900
+        cmd: 'system_profiler SPApplicationsDataType -json'
+        out: applications.json
+      - id: install_history
+        name: Install history
+        type: files
+        paths: ['/Library/Receipts/InstallHistory.plist']
+
+  - id: volatile
+    name: Running state
+    description: Processes, connections, sessions
+    default: true
+    items:
+      - id: ps
+        name: Processes
+        type: command
+        cmd: 'ps auxww; echo; ps -eo pid,ppid,user,lstart,command'
+      - id: net
+        name: Connections and open network files
+        type: command
+        cmd: 'lsof -nPi; echo; netstat -anv; echo; arp -an; echo; netstat -rn; echo; ifconfig -a; echo; scutil --dns'
+      - id: sessions
+        name: Logins
+        type: command
+        cmd: 'who -a; echo; last'
+
+  - id: unified_logs
+    name: Unified logs
+    description: log collect archive for the last N days (large)
+    default: true
+    requires_admin: true
+    items:
+      - id: logarchive
+        name: Unified log archive
+        type: command
+        timeout: 7200
+        cmd: 'log collect --output "{out}/system.logarchive" --last {days}d'
+        out: log-collect.txt
+      - id: varlog
+        name: /var/log and /Library/Logs
+        type: files
+        recursive: true
+        max_size_mb: 512
+        paths: ['/private/var/log', '/Library/Logs']
+
+  - id: persistence
+    name: Persistence
+    description: Launch agents and daemons, login items, cron, profiles, extensions
+    default: true
+    items:
+      - id: launchd
+        name: Launch agents and daemons
+        type: files
+        recursive: true
+        paths: ['/Library/LaunchAgents', '/Library/LaunchDaemons', '/Users/*/Library/LaunchAgents', '/Library/StartupItems']
+      - id: launchctl
+        name: Loaded launchd jobs
+        type: command
+        cmd: 'launchctl list'
+      - id: btm
+        name: Background items (login items)
+        type: command
+        cmd: 'sfltool dumpbtm 2>&1'
+      - id: cron
+        name: cron, periodic, emond
+        type: files
+        recursive: true
+        paths: ['/usr/lib/cron/tabs', '/etc/periodic', '/etc/emond.d', '/private/etc/crontab']
+      - id: profiles
+        name: Configuration profiles
+        type: command
+        cmd: 'profiles list -all 2>&1; profiles show -all 2>&1'
+      - id: extensions
+        name: Kernel and system extensions
+        type: command
+        cmd: 'kmutil showloaded 2>/dev/null; systemextensionsctl list 2>/dev/null'
+      - id: shell_profiles
+        name: Shell start-up files
+        type: files
+        paths: ['/etc/zshrc', '/etc/zprofile', '/etc/profile', '/etc/bashrc', '/Users/*/.zshrc', '/Users/*/.zprofile', '/Users/*/.bash_profile', '/Users/*/.bashrc', '/Users/*/.zshenv']
+
+  - id: user_activity
+    name: User activity
+    description: Shell histories, quarantine events, SSH, TCC permissions
+    default: true
+    requires_admin: true
+    items:
+      - id: histories
+        name: Shell histories
+        type: files
+        recursive: true
+        paths: ['/Users/*/.zsh_history', '/Users/*/.bash_history', '/Users/*/.zsh_sessions', '/Users/*/.bash_sessions', '/var/root/.zsh_history', '/var/root/.bash_history']
+      - id: quarantine
+        name: Download quarantine database
+        type: files
+        paths: ['/Users/*/Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2']
+      - id: tcc
+        name: Privacy permission databases (TCC)
+        type: files
+        paths: ['/Library/Application Support/com.apple.TCC/TCC.db', '/Users/*/Library/Application Support/com.apple.TCC/TCC.db']
+      - id: ssh
+        name: SSH keys and config
+        type: files
+        paths: ['/Users/*/.ssh/*', '/var/root/.ssh/*', '/etc/ssh/sshd_config', '/etc/sudoers', '/etc/hosts']
+
+  - id: user_files
+    name: User-delivered files
+    description: Downloads, Desktop, Mail and Outlook attachments listed with quarantine and where-from origin; risky, recent files copied
+    default: true
+    items:
+      - id: delivered
+        name: Inventory and copy risky recent files
+        type: userfiles
+        max_size_mb: 50
+
+  - id: browsers
+    name: Browser history and downloads
+    description: Safari, Chrome, Edge, Brave and Firefox history databases (Safari needs Full Disk Access)
+    default: true
+    requires_admin: true
+    items:
+      - id: safari
+        name: Safari
+        type: files
+        paths: ['/Users/*/Library/Safari/History.db', '/Users/*/Library/Safari/History.db-wal', '/Users/*/Library/Safari/Downloads.plist']
+      - id: chromium
+        name: Chromium-based browsers
+        type: files
+        paths:
+          - '/Users/*/Library/Application Support/Google/Chrome/*/History'
+          - '/Users/*/Library/Application Support/Microsoft Edge/*/History'
+          - '/Users/*/Library/Application Support/BraveSoftware/Brave-Browser/*/History'
+      - id: firefox
+        name: Firefox
+        type: files
+        paths: ['/Users/*/Library/Application Support/Firefox/Profiles/*/places.sqlite', '/Users/*/Library/Application Support/Firefox/Profiles/*/places.sqlite-wal']
+
+  - id: threat_scan
+    name: Threat scan (YARA + IOCs)
+    description: Scans user folders, temp and launch-item folders with the kit's YARA rules and IOCs; copies matching files (neutralised)
+    default: false
+    warning: Reads every file under /Users; can take a long time.
+    items:
+      - id: yara_ioc
+        name: YARA and IOC scan
+        type: scan
+        max_size_mb: 64
+        min_score: 60
+
+  - id: thor_lite
+    name: THOR Lite (if licensed copy in tools)
+    description: Runs Nextron THOR Lite when you have placed it and its licence in tools/thor-lite
+    default: false
+    requires_admin: true
+    items:
+      - id: thor
+        name: THOR Lite
+        type: tool
+        in_tool_dir: true
+        timeout: 14400
+        tool: ['thor-lite/thor-lite-macosx', 'thor-lite/thor-lite-macos', 'thor-lite/thor-macosx']
+        args: '--nocsv --htmlfile {out}/thor.html --logfile {out}/thor.txt'
+
+  - id: fsevents
+    name: FSEvents
+    description: File system change records
+    default: false
+    requires_admin: true
+    items:
+      - id: fseventsd
+        name: .fseventsd
+        type: files
+        recursive: true
+        paths: ['/System/Volumes/Data/.fseventsd']

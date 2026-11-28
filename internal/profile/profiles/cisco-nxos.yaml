@@ -1,0 +1,154 @@
+id: cisco-nxos
+name: Cisco NX-OS
+description: Nexus switches, including guest shell and bash checks.
+kind: network
+match: [cisco-nxos]
+session: interactive
+setup: ['terminal length 0', 'terminal width 511']
+categories:
+
+  - id: identity
+    name: Identity and image integrity
+    description: Version, modules, image hash, bootflash
+    default: true
+    items:
+      - id: version
+        name: show version
+        type: command
+        cmd: show version
+      - id: clock
+        name: show clock
+        type: command
+        cmd: show clock
+      - id: inventory
+        name: show inventory
+        type: command
+        cmd: show inventory
+      - id: module
+        name: show module
+        type: command
+        cmd: show module
+      - id: image_hash
+        name: Running image hash
+        type: command
+        requires_vars: [image]
+        cmd: 'show file {var:image} sha512sum'
+      - id: bootflash
+        name: dir bootflash
+        type: command
+        cmd: 'dir bootflash:'
+
+  - id: config
+    name: Configuration
+    description: Running and startup config, features
+    default: true
+    items:
+      - id: running
+        name: show running-config
+        type: command
+        cmd: show running-config
+      - id: startup
+        name: show startup-config
+        type: command
+        cmd: show startup-config
+      - id: features
+        name: Enabled features
+        type: command
+        cmd: show feature
+
+  - id: access
+    name: Logins and accounting
+    description: Log file, accounting log (every command typed), users
+    default: true
+    items:
+      - id: logfile
+        name: show logging logfile
+        type: command
+        cmd: show logging logfile
+      - id: accounting
+        name: show accounting log
+        type: command
+        cmd: show accounting log
+      - id: users
+        name: show users
+        type: command
+        cmd: show users
+      - id: user_accounts
+        name: show user-account
+        type: command
+        cmd: show user-account
+
+  - id: network
+    name: Network state
+    description: Interfaces, routes, ARP, sockets, ACLs
+    default: true
+    items:
+      - id: interfaces
+        name: show interface brief
+        type: command
+        cmd: show interface brief
+      - id: routes
+        name: show ip route vrf all
+        type: command
+        cmd: show ip route vrf all
+      - id: arp
+        name: show ip arp vrf all
+        type: command
+        cmd: show ip arp vrf all
+      - id: sockets
+        name: show sockets connection
+        type: command
+        cmd: show sockets connection
+      - id: acl
+        name: show access-lists
+        type: command
+        cmd: show access-lists
+      - id: processes
+        name: show processes
+        type: command
+        cmd: show processes
+
+  - id: guestshell
+    name: Guest shell and bash
+    description: Container and bash checks (the guest shell has been abused to hide implants)
+    default: true
+    items:
+      - id: gs_detail
+        name: Guest shell status
+        type: command
+        cmd: show guestshell detail
+      - id: virtual_service
+        name: Virtual services
+        type: command
+        cmd: show virtual-service list
+      - id: gs_ps
+        name: Guest shell processes
+        type: command
+        cmd: run guestshell ps auxww
+      - id: gs_net
+        name: Guest shell connections
+        type: command
+        cmd: run guestshell netstat -antup
+      - id: gs_users
+        name: Guest shell accounts
+        type: command
+        cmd: run guestshell cat /etc/passwd
+      - id: gs_recent
+        name: Guest shell files changed in the last N days
+        type: command
+        cmd: run guestshell find / -xdev -type f -mtime -{days}
+      - id: bash_ps
+        name: Host bash processes (if bash-shell feature is on)
+        type: command
+        cmd: run bash ps auxww
+
+  - id: tech
+    name: show tech-support (large)
+    description: Full diagnostic dump
+    default: false
+    items:
+      - id: tech
+        name: show tech-support
+        type: command
+        timeout: 3600
+        cmd: show tech-support

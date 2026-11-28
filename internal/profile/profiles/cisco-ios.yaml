@@ -1,0 +1,243 @@
+id: cisco-ios
+name: Cisco IOS / IOS XE
+description: Routers and switches. Read-only show commands plus guest shell inspection; no configuration changes.
+kind: network
+match: [cisco-ios]
+session: interactive
+setup: ['terminal length 0', 'terminal width 0']
+notes:
+  - Use a privilege-15 account or pass --enable so 'show running-config' works.
+categories:
+
+  - id: identity
+    name: Identity and image integrity
+    description: Version, hardware, image hash, software authenticity, file systems
+    default: true
+    items:
+      - id: version
+        name: show version
+        type: command
+        cmd: show version
+      - id: clock
+        name: show clock detail
+        type: command
+        cmd: show clock detail
+      - id: inventory
+        name: show inventory
+        type: command
+        cmd: show inventory
+      - id: image_md5
+        name: Running image hash
+        type: command
+        timeout: 900
+        requires_vars: [image]
+        cmd: 'verify /md5 {var:image}'
+      - id: authenticity
+        name: Software authenticity
+        type: command
+        cmd: show software authenticity running
+      - id: integrity
+        name: Platform integrity measurement
+        type: command
+        cmd: show platform integrity sign nonce 271828
+      - id: filesystems
+        name: File systems and flash contents
+        type: command
+        cmd: show file systems
+      - id: dir_bootflash
+        name: dir bootflash
+        type: command
+        cmd: 'dir /all bootflash:'
+      - id: dir_flash
+        name: dir flash
+        type: command
+        cmd: 'dir /all flash:'
+
+  - id: config
+    name: Configuration
+    description: Running and startup config, archive of changes
+    default: true
+    items:
+      - id: running
+        name: show running-config
+        type: command
+        cmd: show running-config
+      - id: startup
+        name: show startup-config
+        type: command
+        cmd: show startup-config
+      - id: archive_log
+        name: Configuration change log
+        type: command
+        cmd: show archive log config all
+      - id: archive
+        name: Configuration archive
+        type: command
+        cmd: show archive
+
+  - id: access
+    name: Logins and command history
+    description: Logs, current users, SSH sessions, AAA, command history
+    default: true
+    items:
+      - id: logging
+        name: show logging
+        type: command
+        cmd: show logging
+      - id: users
+        name: show users
+        type: command
+        cmd: show users all
+      - id: ssh
+        name: show ssh
+        type: command
+        cmd: show ssh
+      - id: history
+        name: Command history
+        type: command
+        cmd: show history all
+      - id: aaa
+        name: AAA sessions and servers
+        type: command
+        cmd: show aaa servers
+      - id: snmp
+        name: SNMP users and groups
+        type: command
+        cmd: show snmp user
+
+  - id: network
+    name: Network state
+    description: Interfaces, routes, ARP, NAT, sockets, ACLs, tunnels, VPN, packet captures
+    default: true
+    items:
+      - id: interfaces
+        name: show interfaces
+        type: command
+        cmd: show interfaces
+      - id: ip_int
+        name: show ip interface brief
+        type: command
+        cmd: show ip interface brief
+      - id: routes
+        name: show ip route
+        type: command
+        cmd: show ip route
+      - id: arp
+        name: show ip arp
+        type: command
+        cmd: show ip arp
+      - id: nat
+        name: show ip nat translations
+        type: command
+        cmd: show ip nat translations verbose
+      - id: open_ports
+        name: Listening ports on the control plane
+        type: command
+        cmd: show control-plane host open-ports
+      - id: tcp
+        name: TCP connections
+        type: command
+        cmd: show tcp brief all
+      - id: acl
+        name: Access lists
+        type: command
+        cmd: show access-lists
+      - id: crypto
+        name: VPN sessions
+        type: command
+        cmd: show crypto session detail
+      - id: monitor_capture
+        name: Packet captures configured on the device
+        type: command
+        cmd: show monitor capture
+      - id: span
+        name: SPAN/ERSPAN sessions
+        type: command
+        cmd: show monitor session all
+      - id: bgp
+        name: BGP summary
+        type: command
+        cmd: show ip bgp summary
+      - id: cdp
+        name: Neighbours
+        type: command
+        cmd: show cdp neighbors detail
+
+  - id: processes
+    name: Processes
+    description: CPU and memory by process
+    default: true
+    items:
+      - id: cpu
+        name: show processes cpu sorted
+        type: command
+        cmd: show processes cpu sorted
+      - id: mem
+        name: show processes memory sorted
+        type: command
+        cmd: show processes memory sorted
+      - id: platform_procs
+        name: Platform (Linux) processes
+        type: command
+        cmd: show platform software process list switch active r0
+
+  - id: guestshell
+    name: Guest shell and app hosting
+    description: Linux container on the router; check for implants, cron, unexpected processes and listeners
+    default: true
+    items:
+      - id: apphosting
+        name: App hosting status
+        type: command
+        cmd: show app-hosting list
+      - id: apphosting_detail
+        name: App hosting detail
+        type: command
+        cmd: show app-hosting detail
+      - id: iox
+        name: IOx service
+        type: command
+        cmd: show iox-service
+      - id: virtual_service
+        name: Virtual services (older releases)
+        type: command
+        cmd: show virtual-service list
+      - id: gs_ps
+        name: Guest shell processes
+        type: command
+        cmd: guestshell run ps auxww
+      - id: gs_net
+        name: Guest shell connections
+        type: command
+        cmd: guestshell run netstat -antup
+      - id: gs_users
+        name: Guest shell accounts
+        type: command
+        cmd: guestshell run cat /etc/passwd
+      - id: gs_cron
+        name: Guest shell cron
+        type: command
+        cmd: guestshell run sh -c 'crontab -l; ls -la /etc/cron* /var/spool/cron'
+      - id: gs_history
+        name: Guest shell histories
+        type: command
+        cmd: guestshell run sh -c 'cat /root/.bash_history /home/*/.bash_history'
+      - id: gs_recent
+        name: Guest shell files changed in the last N days
+        type: command
+        cmd: guestshell run sh -c 'find / -xdev -type f -mtime -{days} -exec ls -la {} + 2>/dev/null'
+      - id: gs_tmp
+        name: Guest shell temp and bootflash mounts
+        type: command
+        cmd: guestshell run sh -c 'ls -laR /tmp /var/tmp /dev/shm /bootflash 2>/dev/null'
+
+  - id: tech
+    name: show tech-support (large)
+    description: Full diagnostic dump; can take several minutes
+    default: false
+    items:
+      - id: tech
+        name: show tech-support
+        type: command
+        timeout: 1800
+        cmd: show tech-support

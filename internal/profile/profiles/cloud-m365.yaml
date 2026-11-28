@@ -1,0 +1,94 @@
+id: m365
+name: Microsoft 365 and Entra ID
+description: Uses Microsoft-Extractor-Suite from your lab. Sign-in happens once, then every selected item runs in the same session.
+kind: cloud
+match: [m365]
+runner: pwsh
+notes:
+  - Cmdlet names follow Microsoft-Extractor-Suite; check them against the installed version (Get-Command -Module Microsoft-Extractor-Suite).
+  - Entra sign-in logs may only go back 7-30 days depending on licences. Collect them on day one.
+categories:
+
+  - id: audit
+    name: Unified Audit Log
+    description: Every M365 workload's audit events for the last N days (slow for large tenants)
+    default: true
+    items:
+      - id: ual
+        name: Unified Audit Log
+        type: pwsh
+        cmd: "Get-UAL -StartDate '{start}' -EndDate '{end}' -OutputDir '{out}'"
+
+  - id: entra
+    name: Entra ID logs
+    description: Sign-in and directory audit logs
+    default: true
+    items:
+      - id: signins
+        name: Sign-in logs
+        type: pwsh
+        cmd: "Get-GraphEntraSignInLogs -startDate '{start}' -endDate '{end}' -OutputDir '{out}'"
+      - id: audit_logs
+        name: Directory audit logs
+        type: pwsh
+        cmd: "Get-GraphEntraAuditLogs -startDate '{start}' -endDate '{end}' -OutputDir '{out}'"
+
+  - id: identity
+    name: Users, admins, MFA, risky users
+    description: Account inventory, role holders, registered MFA methods
+    default: true
+    items:
+      - id: users
+        name: Users
+        type: pwsh
+        cmd: "Get-Users -OutputDir '{out}'"
+      - id: admins
+        name: Admin role holders
+        type: pwsh
+        cmd: "Get-AdminUsers -OutputDir '{out}'"
+      - id: mfa
+        name: MFA registration
+        type: pwsh
+        cmd: "Get-MFA -OutputDir '{out}'"
+      - id: risky
+        name: Risky users and detections
+        type: pwsh
+        cmd: "Get-RiskyUsers -OutputDir '{out}'; Get-RiskyDetections -OutputDir '{out}'"
+
+  - id: apps
+    name: Applications and consents
+    description: OAuth permission grants and app registrations (consent phishing, rogue app credentials)
+    default: true
+    items:
+      - id: oauth
+        name: OAuth permissions
+        type: pwsh
+        cmd: "Get-OAuthPermissionsGraph -OutputDir '{out}'"
+
+  - id: policy
+    name: Conditional Access
+    description: Policies (look for weakened or excluded rules)
+    default: true
+    items:
+      - id: ca
+        name: Conditional Access policies
+        type: pwsh
+        cmd: "Get-ConditionalAccessPolicies -OutputDir '{out}'"
+
+  - id: mail
+    name: Mailbox rules and mail flow
+    description: Inbox rules (forwarding/hiding), transport rules, message trace
+    default: true
+    items:
+      - id: inbox_rules
+        name: Inbox rules
+        type: pwsh
+        cmd: "Get-MailboxRules -OutputDir '{out}'"
+      - id: transport_rules
+        name: Transport rules
+        type: pwsh
+        cmd: "Get-TransportRules -OutputDir '{out}'"
+      - id: message_trace
+        name: Message trace (last 10 days)
+        type: pwsh
+        cmd: "Get-MessageTraceLog -OutputDir '{out}'"

@@ -1,0 +1,46 @@
+id: f5-bigip
+name: F5 BIG-IP
+description: Adds BIG-IP specifics to the Linux profile. Needs an account with the advanced (bash) shell.
+kind: host
+match: [f5-bigip]
+categories:
+
+  - id: tmsh
+    name: BIG-IP configuration and state
+    description: Version, provisioning, users, virtual servers, connections
+    default: true
+    items:
+      - id: version
+        name: Version and hotfixes
+        type: command
+        cmd: 'cat /VERSION; tmsh show sys version; tmsh show sys software'
+      - id: users
+        name: Users and auth
+        type: command
+        cmd: 'tmsh list auth user; tmsh list auth remote-user; tmsh list auth source'
+      - id: config
+        name: Full configuration
+        type: command
+        timeout: 900
+        cmd: 'tmsh list / recursive one-line'
+      - id: connections
+        name: Connection table summary
+        type: command
+        cmd: 'tmsh show sys connection all-properties | head -20000'
+
+  - id: bigip_files
+    name: BIG-IP config files and logs
+    description: bigip.conf, iRules, restjavad and httpd logs (management-plane exploitation)
+    default: true
+    requires_admin: true
+    items:
+      - id: config_files
+        name: /config
+        type: files
+        paths: ['/config/bigip.conf', '/config/bigip_base.conf', '/config/bigip_user.conf', '/config/bigip_script.conf', '/config/startup', '/config/user_alert.conf']
+      - id: mgmt_logs
+        name: Management plane logs
+        type: files
+        recursive: true
+        max_size_mb: 512
+        paths: ['/var/log/restjavad*', '/var/log/httpd', '/var/log/audit*', '/var/log/ltm*', '/var/log/secure*', '/var/log/webui*']

@@ -1,0 +1,138 @@
+id: cisco-asa
+name: Cisco ASA / Firepower (ASA mode)
+description: Firewalls and VPN headends. Includes the memory and image checks published for ArcaneDoor-style implants.
+kind: network
+match: [cisco-asa]
+session: interactive
+setup: ['enable', 'terminal pager 0']
+notes:
+  - Run with --enable so the collector can enter privileged mode.
+categories:
+
+  - id: identity
+    name: Identity and image integrity
+    description: Version, hardware, image hash, file systems, crash info
+    default: true
+    items:
+      - id: version
+        name: show version
+        type: command
+        cmd: show version
+      - id: clock
+        name: show clock
+        type: command
+        cmd: show clock
+      - id: inventory
+        name: show inventory
+        type: command
+        cmd: show inventory
+      - id: image_hash
+        name: Running image hash
+        type: command
+        timeout: 900
+        requires_vars: [image]
+        cmd: 'verify /sha-512 {var:image}'
+      - id: dir
+        name: All file systems
+        type: command
+        cmd: dir /recursive all-filesystems
+      - id: crashinfo
+        name: Crash information
+        type: command
+        cmd: show crashinfo
+
+  - id: implant_checks
+    name: Implant checks
+    description: Memory regions, heap check, kernel processes (published ArcaneDoor indicators)
+    default: true
+    items:
+      - id: memregion
+        name: show memory region
+        type: command
+        cmd: show memory region
+      - id: checkheaps
+        name: show checkheaps
+        type: command
+        cmd: show checkheaps
+      - id: kernel_procs
+        name: show kernel process detail
+        type: command
+        cmd: show kernel process detail
+      - id: asp_socket
+        name: Data-plane sockets
+        type: command
+        cmd: show asp table socket
+
+  - id: config
+    name: Configuration
+    description: Running and startup config
+    default: true
+    items:
+      - id: running
+        name: show running-config
+        type: command
+        cmd: show running-config
+      - id: startup
+        name: show startup-config
+        type: command
+        cmd: show startup-config
+
+  - id: access
+    name: Logs, users, VPN sessions
+    description: Buffered log, SSH sessions, AnyConnect/IPsec sessions
+    default: true
+    items:
+      - id: logging
+        name: show logging
+        type: command
+        cmd: show logging
+      - id: ssh
+        name: show ssh sessions
+        type: command
+        cmd: show ssh sessions
+      - id: vpn
+        name: VPN sessions
+        type: command
+        cmd: show vpn-sessiondb detail
+      - id: aaa
+        name: AAA servers
+        type: command
+        cmd: show aaa-server
+
+  - id: network
+    name: Network state
+    description: Connections, NAT, routes, ARP, interfaces
+    default: true
+    items:
+      - id: conn
+        name: show conn
+        type: command
+        timeout: 600
+        cmd: show conn all
+      - id: xlate
+        name: show xlate
+        type: command
+        cmd: show xlate
+      - id: route
+        name: show route
+        type: command
+        cmd: show route
+      - id: arp
+        name: show arp
+        type: command
+        cmd: show arp
+      - id: interfaces
+        name: show interface ip brief
+        type: command
+        cmd: show interface ip brief
+
+  - id: tech
+    name: show tech-support (large)
+    description: Full diagnostic dump
+    default: false
+    items:
+      - id: tech
+        name: show tech-support
+        type: command
+        timeout: 1800
+        cmd: show tech-support

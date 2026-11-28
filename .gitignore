@@ -1,0 +1,4 @@
+dist/
+ircollect-output/
+ircollect-store/
+ircollect.json

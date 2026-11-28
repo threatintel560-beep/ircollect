@@ -1,0 +1,79 @@
+id: azure
+name: Azure subscription
+description: Read-only collection with the az CLI (Reader plus Security Reader roles).
+kind: cloud
+match: [azure]
+categories:
+
+  - id: activity
+    name: Activity log
+    description: Control-plane operations for the last N days (max 90)
+    default: true
+    items:
+      - id: activity_log
+        name: Activity log
+        type: command
+        shell: none
+        timeout: 7200
+        cmd: 'az monitor activity-log list --subscription {var:subscription} --start-time {start} --end-time {end} --max-events 500000 -o json'
+        out: activity-log.json
+
+  - id: access
+    name: Access control
+    description: Role assignments, custom roles
+    default: true
+    items:
+      - id: role_assignments
+        name: Role assignments
+        type: command
+        shell: none
+        cmd: 'az role assignment list --all --include-inherited --subscription {var:subscription} -o json'
+        out: role-assignments.json
+      - id: role_definitions
+        name: Custom role definitions
+        type: command
+        shell: none
+        cmd: 'az role definition list --custom-role-only true --subscription {var:subscription} -o json'
+        out: custom-roles.json
+
+  - id: resources
+    name: Resources
+    description: All resources, VMs, network security groups, public IPs
+    default: true
+    items:
+      - id: resources
+        name: All resources
+        type: command
+        shell: none
+        cmd: 'az resource list --subscription {var:subscription} -o json'
+        out: resources.json
+      - id: vms
+        name: Virtual machines
+        type: command
+        shell: none
+        cmd: 'az vm list -d --subscription {var:subscription} -o json'
+        out: vms.json
+      - id: nsgs
+        name: Network security groups
+        type: command
+        shell: none
+        cmd: 'az network nsg list --subscription {var:subscription} -o json'
+        out: nsgs.json
+      - id: public_ips
+        name: Public IP addresses
+        type: command
+        shell: none
+        cmd: 'az network public-ip list --subscription {var:subscription} -o json'
+        out: public-ips.json
+
+  - id: defender
+    name: Defender for Cloud
+    description: Security alerts
+    default: true
+    items:
+      - id: alerts
+        name: Security alerts
+        type: command
+        shell: none
+        cmd: 'az security alert list --subscription {var:subscription} -o json'
+        out: security-alerts.json

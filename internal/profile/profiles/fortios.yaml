@@ -1,0 +1,109 @@
+id: fortios
+name: Fortinet FortiGate (FortiOS)
+description: Firewalls and SSL-VPN gateways. Read-only get/show/diagnose commands.
+kind: network
+match: [fortios]
+session: interactive
+notes:
+  - Pull full traffic and event logs from FortiAnalyzer or the syslog server as well; the device keeps only a short history.
+  - If the device has VDOMs, log in to the global context.
+categories:
+
+  - id: identity
+    name: Identity and integrity
+    description: Status, firmware, performance, crash log, file system listing
+    default: true
+    items:
+      - id: status
+        name: get system status
+        type: command
+        cmd: get system status
+      - id: performance
+        name: get system performance status
+        type: command
+        cmd: get system performance status
+      - id: crashlog
+        name: Crash log
+        type: command
+        cmd: diagnose debug crashlog read
+      - id: fs_data
+        name: /data listing
+        type: command
+        cmd: fnsysctl ls -la /data
+      - id: fs_lib
+        name: /data/lib listing
+        type: command
+        cmd: fnsysctl ls -la /data/lib
+      - id: fs_bin
+        name: /bin listing
+        type: command
+        cmd: fnsysctl ls -la /bin
+
+  - id: config
+    name: Configuration
+    description: Full configuration (includes default values)
+    default: true
+    items:
+      - id: full_config
+        name: show full-configuration
+        type: command
+        timeout: 900
+        cmd: show full-configuration
+
+  - id: access
+    name: Admins and VPN users
+    description: Logged-in admins, admin accounts, SSL-VPN sessions
+    default: true
+    items:
+      - id: admins_logged
+        name: Logged-in administrators
+        type: command
+        cmd: get system admin list
+      - id: admin_accounts
+        name: Administrator accounts
+        type: command
+        cmd: show system admin
+      - id: sslvpn
+        name: SSL-VPN sessions
+        type: command
+        cmd: get vpn ssl monitor
+      - id: ipsec
+        name: IPsec tunnels
+        type: command
+        cmd: get vpn ipsec tunnel summary
+
+  - id: network
+    name: Network state
+    description: Interfaces, routes, ARP, session statistics, HA
+    default: true
+    items:
+      - id: interfaces
+        name: Interfaces
+        type: command
+        cmd: get system interface physical
+      - id: routes
+        name: Routing table
+        type: command
+        cmd: get router info routing-table all
+      - id: arp
+        name: ARP table
+        type: command
+        cmd: get system arp
+      - id: sessions
+        name: Session statistics
+        type: command
+        cmd: diagnose sys session stat
+      - id: ha
+        name: HA status
+        type: command
+        cmd: get system ha status
+
+  - id: processes
+    name: Processes
+    description: Process list snapshot
+    default: true
+    items:
+      - id: top
+        name: Process snapshot
+        type: command
+        cmd: diagnose sys top-summary

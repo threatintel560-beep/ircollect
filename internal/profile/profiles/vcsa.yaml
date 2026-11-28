@@ -1,0 +1,70 @@
+id: vcsa
+name: vCenter Server Appliance
+description: Adds vCenter-specific evidence to the Linux profile. SSO and STS logs show token forgery and rogue admin accounts.
+kind: host
+match: [vcsa]
+notes:
+  - The appliance shell defaults to appliancesh. For remote collection set root's shell to bash, or copy the collector over and run it locally.
+categories:
+
+  - id: identity
+    name: vCenter identity and services
+    description: Version, node type, machine ID, SSO domain, service status
+    default: true
+    items:
+      - id: version
+        name: Version and node
+        type: command
+        cmd: 'cat /etc/applmgmt/appliance/update.conf 2>/dev/null; cat /etc/vmware/deployment.node.type 2>/dev/null; /usr/lib/vmware-vmafd/bin/vmafd-cli get-machine-id --server-name localhost 2>/dev/null; /usr/lib/vmware-vmafd/bin/vmafd-cli get-domain-name --server-name localhost 2>/dev/null; /usr/lib/vmware-vmafd/bin/vmafd-cli get-pnid --server-name localhost 2>/dev/null'
+      - id: services
+        name: Service status
+        type: command
+        timeout: 300
+        cmd: 'service-control --status --all 2>&1'
+
+  - id: logs
+    name: vCenter logs
+    description: SSO, STS, vpxd, envoy/rhttpproxy, vSphere UI, appliance audit logs
+    default: true
+    requires_admin: true
+    items:
+      - id: vmware_logs
+        name: /var/log/vmware
+        type: files
+        recursive: true
+        max_size_mb: 1024
+        paths: ['/var/log/vmware', '/storage/log/vmware']
+      - id: audit
+        name: Audit and auth logs
+        type: files
+        recursive: true
+        paths: ['/var/log/audit', '/var/log/auth.log']
+
+  - id: web_integrity
+    name: Web application integrity
+    description: Hashes of JSP, JAR and class files in vCenter web apps (web shell and implant hunting)
+    default: true
+    requires_admin: true
+    items:
+      - id: webapp_hashes
+        name: Recently changed web application files
+        type: command
+        timeout: 1800
+        cmd: 'find /usr/lib/vmware-sso /usr/lib/vmware-vsphere-ui /usr/lib/vmware-vpx /usr/lib/vmware-lookupsvc /usr/lib/vmware-sts /etc/vmware-vpx -xdev -type f \( -name "*.jsp" -o -name "*.jar" -o -name "*.class" -o -name "*.war" -o -name "*.sh" -o -name "*.py" \) -mtime -{days} -exec ls -la --time-style=full-iso {} \; -exec sha256sum {} \; 2>/dev/null'
+      - id: unexpected_bins
+        name: Executables outside packages
+        type: command
+        timeout: 1800
+        cmd: 'for f in $(find /usr/bin /usr/sbin /usr/lib/vmware* /opt/vmware -xdev -type f -perm -u+x -mtime -{days} 2>/dev/null); do rpm -qf "$f" >/dev/null 2>&1 || { ls -la --time-style=full-iso "$f"; sha256sum "$f"; }; done'
+
+  - id: vmdir_db
+    name: SSO directory database
+    description: vmdir LMDB (data.mdb), where SSO users and token-signing material live
+    default: false
+    requires_admin: true
+    warning: Contains SSO secrets and signing keys. Collect only with explicit approval; treat the package as highly sensitive.
+    items:
+      - id: vmdir
+        name: data.mdb
+        type: files
+        paths: ['/storage/db/vmware-vmdir/data.mdb']

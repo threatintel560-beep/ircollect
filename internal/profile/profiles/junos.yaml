@@ -1,0 +1,122 @@
+id: junos
+name: Juniper Junos OS
+description: Routers, switches and SRX firewalls.
+kind: network
+match: [junos]
+session: interactive
+setup: ['set cli screen-length 0', 'set cli screen-width 0']
+notes:
+  - Junos has had custom implants (e.g. TINYSHELL variants). Also run Juniper's malware removal tool per their guidance; it is not run automatically.
+categories:
+
+  - id: identity
+    name: Identity and integrity
+    description: Version, hardware, uptime, verified-exec status, storage
+    default: true
+    items:
+      - id: version
+        name: show version
+        type: command
+        cmd: show version detail
+      - id: hardware
+        name: show chassis hardware
+        type: command
+        cmd: show chassis hardware detail
+      - id: uptime
+        name: show system uptime
+        type: command
+        cmd: show system uptime
+      - id: storage
+        name: show system storage
+        type: command
+        cmd: show system storage
+      - id: veriexec
+        name: Verified exec state
+        type: command
+        cmd: show system processes extensive | match veriexec
+      - id: tmp_files
+        name: Files in /var/tmp and home directories
+        type: command
+        cmd: file list /var/tmp/ detail recurse
+      - id: home_files
+        name: Home directories
+        type: command
+        cmd: file list /var/home/ detail recurse
+
+  - id: config
+    name: Configuration
+    description: Current config as set commands and the commit history
+    default: true
+    items:
+      - id: config_set
+        name: show configuration | display set
+        type: command
+        cmd: show configuration | display set | no-more
+      - id: commits
+        name: show system commit
+        type: command
+        cmd: show system commit
+
+  - id: access
+    name: Logs and command history
+    description: messages, interactive-commands (every CLI command), security and auth logs, users
+    default: true
+    items:
+      - id: messages
+        name: show log messages
+        type: command
+        timeout: 600
+        cmd: show log messages | no-more
+      - id: interactive
+        name: show log interactive-commands
+        type: command
+        timeout: 600
+        cmd: show log interactive-commands | no-more
+      - id: authlog
+        name: show log authlog
+        type: command
+        cmd: show log authlog | no-more
+      - id: log_list
+        name: Available log files
+        type: command
+        cmd: show log
+      - id: users
+        name: show system users
+        type: command
+        cmd: show system users
+
+  - id: processes
+    name: Processes and connections
+    description: Running processes and listening/established sockets
+    default: true
+    items:
+      - id: procs
+        name: show system processes extensive
+        type: command
+        cmd: show system processes extensive | no-more
+      - id: connections
+        name: show system connections
+        type: command
+        cmd: show system connections | no-more
+
+  - id: network
+    name: Network state
+    description: Interfaces, routes, ARP, security flows
+    default: true
+    items:
+      - id: interfaces
+        name: show interfaces terse
+        type: command
+        cmd: show interfaces terse
+      - id: routes
+        name: show route summary
+        type: command
+        cmd: show route summary
+      - id: arp
+        name: show arp
+        type: command
+        cmd: show arp no-resolve
+      - id: flows
+        name: SRX security flows
+        type: command
+        cmd: show security flow session summary

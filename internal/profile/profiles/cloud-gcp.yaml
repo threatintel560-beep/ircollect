@@ -1,0 +1,55 @@
+id: gcp
+name: Google Cloud project
+description: Read-only collection with gcloud (Viewer, Security Reviewer and Private Logs Viewer roles).
+kind: cloud
+match: [gcp]
+categories:
+
+  - id: audit_logs
+    name: Cloud Audit Logs
+    description: Admin activity and data access audit logs for the last N days
+    default: true
+    items:
+      - id: audit
+        name: Audit log entries
+        type: command
+        shell: none
+        timeout: 14400
+        cmd: 'gcloud logging read "logName:cloudaudit.googleapis.com" --project {var:project} --freshness {days}d --format json'
+        out: audit-logs.json
+
+  - id: iam
+    name: IAM
+    description: Project IAM policy, service accounts and their keys
+    default: true
+    items:
+      - id: policy
+        name: Project IAM policy
+        type: command
+        shell: none
+        cmd: 'gcloud projects get-iam-policy {var:project} --format json'
+        out: iam-policy.json
+      - id: service_accounts
+        name: Service accounts
+        type: command
+        shell: none
+        cmd: 'gcloud iam service-accounts list --project {var:project} --format json'
+        out: service-accounts.json
+
+  - id: compute
+    name: Compute and network
+    description: Instances and firewall rules
+    default: true
+    items:
+      - id: instances
+        name: Instances
+        type: command
+        shell: none
+        cmd: 'gcloud compute instances list --project {var:project} --format json'
+        out: instances.json
+      - id: firewall
+        name: Firewall rules
+        type: command
+        shell: none
+        cmd: 'gcloud compute firewall-rules list --project {var:project} --format json'
+        out: firewall-rules.json

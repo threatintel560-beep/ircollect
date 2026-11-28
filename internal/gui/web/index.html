@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ircollect</title>
+<style>
+/* Layout: fixed step rail on the left, one working panel on the right; collapses to a single column on narrow windows */
+:root {
+  --bg: #F2F4F6; --surface: #FFFFFF; --sunk: #E9EDF1; --fg: #15202B; --muted: #5A6774; --line: #D5DCE3;
+  --accent: #2D5B86; --accent-fg: #FFFFFF; --accent-soft: #E6EEF7;
+  --ok: #2F7A3B; --ok-soft: #E7F3E8; --warn: #A5620A; --warn-soft: #FBF0DF; --bad: #B3362B; --bad-soft: #FBE9E7;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0F151B; --surface: #161F28; --sunk: #1C2732; --fg: #E3E9EF; --muted: #98A5B1; --line: #2A3743;
+    --accent: #7FB0E0; --accent-fg: #0F151B; --accent-soft: #1B2C3D; --ok: #86C98F; --ok-soft: #17291A;
+    --warn: #E9B062; --warn-soft: #2E2312; --bad: #F08A7E; --bad-soft: #351A17; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.5 var(--sans); }
+.app { display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: 100%; }
+@media (max-width: 800px) { .app { grid-template-columns: minmax(0, 1fr); } .rail { position: static !important; height: auto !important; } }
+.rail { background: var(--surface); border-right: 1px solid var(--line); padding: 20px 14px; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 18px; }
+.brand { padding: 0 8px; }
+.brand b { font-size: 17px; letter-spacing: .02em; }
+.brand div { color: var(--muted); font-size: 12px; font-family: var(--mono); }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.steps button { width: 100%; text-align: left; border: 0; background: none; color: var(--fg); font: inherit; padding: 9px 10px; border-radius: 7px; display: flex; gap: 10px; align-items: center; cursor: pointer; }
+.steps button:hover { background: var(--sunk); }
+.steps button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.steps .n { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--line); display: grid; place-items: center; font-size: 11px; font-family: var(--mono); flex: none; }
+.steps button.on .n { border-color: var(--accent); }
+.steps .done .n { background: var(--ok); border-color: var(--ok); color: var(--surface); }
+.railfoot { margin-top: auto; font-size: 12px; color: var(--muted); padding: 0 8px; display: grid; gap: 6px; }
+main { padding: 26px clamp(16px, 3vw, 36px) 60px; display: grid; gap: 18px; align-content: start; max-width: 1180px; }
+h1 { font-size: 22px; margin: 0; }
+h2 { font-size: 16px; margin: 0; }
+p { margin: 0; }
+.lede { color: var(--muted); max-width: 80ch; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; display: grid; gap: 12px; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 18px; }
+label.f { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+input[type=text], input[type=password], input[type=number], textarea, select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; width: 100%; }
+textarea { font-family: var(--mono); font-size: 12.5px; min-height: 120px; }
+input:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.btn { font: inherit; border: 1px solid var(--line); background: var(--surface); color: var(--fg); border-radius: 7px; padding: 7px 14px; cursor: pointer; }
+.btn:hover { background: var(--sunk); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.danger { color: var(--bad); }
+.btn:disabled { opacity: .5; cursor: default; }
+.msg { font-size: 13px; padding: 8px 12px; border-radius: 7px; }
+.msg.ok { background: var(--ok-soft); color: var(--ok); }
+.msg.bad { background: var(--bad-soft); color: var(--bad); }
+.msg.warn { background: var(--warn-soft); color: var(--warn); }
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; font-size: 13.5px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.chip { display: inline-block; font-size: 11px; font-family: var(--mono); padding: 1px 8px; border-radius: 99px; background: var(--sunk); color: var(--muted); white-space: nowrap; }
+.chip.alert { background: var(--bad-soft); color: var(--bad); }
+.chip.warning { background: var(--warn-soft); color: var(--warn); }
+.chip.notice, .chip.info { background: var(--accent-soft); color: var(--accent); }
+.chip.ok { background: var(--ok-soft); color: var(--ok); }
+.group h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 6px 0 2px; }
+.cat { border-top: 1px solid var(--line); padding: 10px 0; display: grid; gap: 6px; }
+.cat:first-of-type { border-top: 0; }
+.cat .head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: start; }
+.cat .name { font-weight: 600; }
+.cat .desc { color: var(--muted); font-size: 13px; }
+.cat .items { margin-left: 30px; display: grid; gap: 3px; }
+.cat .items label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; font-size: 13px; }
+.cat .items .what { color: var(--muted); font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; }
+.linkbtn { border: 0; background: none; color: var(--accent); font: inherit; font-size: 12.5px; cursor: pointer; padding: 0; }
+.tablewrap { overflow: auto; max-height: 62vh; border: 1px solid var(--line); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { position: sticky; top: 0; background: var(--sunk); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); z-index: 1; }
+td.path { font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; min-width: 260px; }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+td.url { font-family: var(--mono); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; max-width: 320px; }
+.log { background: var(--sunk); border-radius: 8px; padding: 10px 12px; font-family: var(--mono); font-size: 11.5px; height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { background: var(--sunk); border-radius: 8px; padding: 10px 12px; }
+.stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 12px; color: var(--muted); }
+.spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: s 0.8s linear infinite; vertical-align: -2px; }
+@keyframes s { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+.muted { color: var(--muted); }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="rail" aria-label="Steps">
+    <div class="brand"><b>ircollect</b><div id="ver"></div></div>
+    <ol class="steps" id="steps"></ol>
+    <div class="railfoot">
+      <div id="jobline"></div>
+      <button class="btn danger" id="quit" type="button">Close collector</button>
+    </div>
+  </nav>
+  <main id="main" aria-live="polite"></main>
+</div>
+<script>
+"use strict";
+const qs = new URLSearchParams(location.search);
+let TOKEN = qs.get("t") || sessionStorage.getItem("irt") || "";
+sessionStorage.setItem("irt", TOKEN);
+
+const STEPS = [
+  ["case", "Case details"],
+  ["machine", "This machine"],
+  ["choose", "What to collect"],
+  ["files", "User files"],
+  ["scan", "Threat scan"],
+  ["run", "Collect and send"],
+];
+let step = (location.hash || "#case").slice(1);
+if (!STEPS.some(s => s[0] === step)) step = "case";
+let S = null, logNext = 0, logLines = [], userFiles = null, userFilter = "suggested", userSearch = "", flash = {}, expanded = {}, showNotices = false;
+
+function esc(v) { return String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function size(n) { if (!n) return "0 B"; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return (i ? n.toFixed(1) : n) + " " + u[i]; }
+function when(t) { if (!t) return ""; const d = new Date(t); return isNaN(d) ? "" : d.toISOString().replace("T", " ").slice(0, 16) + "Z"; }
+
+async function api(path, body) {
+  const r = await fetch(path, { method: body === undefined ? "GET" : "POST", headers: { "X-IR-Token": TOKEN, "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const t = await r.text();
+  let j; try { j = JSON.parse(t); } catch { j = { error: t }; }
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+async function refresh() {
+  try { S = await api("/api/state"); } catch (e) { document.getElementById("main").innerHTML = `<div class="msg bad">Lost contact with the collector: ${esc(e.message)}. If you closed it, start it again.</div>`; return; }
+  if (S.log_lines > logNext || logNext === 0) {
+    try { const l = await api("/api/log?since=" + logNext); logLines = logLines.concat(l.lines); logNext = l.next; if (logLines.length > 4000) logLines = logLines.slice(-4000); } catch {}
+  }
+  render();
+}
+
+function stepDone(id) {
+  if (!S) return false;
+  switch (id) {
+    case "case": return !!S.config.case;
+    case "machine": return true;
+    case "choose": return S.categories.some(c => c.on);
+    case "files": return S.userfiles.done;
+    case "scan": return !!S.scan;
+    case "run": return !!S.result;
+  }
+}
+
+function renderRail() {
+  document.getElementById("ver").textContent = `v${S.version} · ${S.os}`;
+  document.getElementById("steps").innerHTML = STEPS.map(([id, name], i) =>
+    `<li><button type="button" data-step="${id}" class="${id === step ? "on" : ""} ${stepDone(id) && id !== step ? "done" : ""}"><span class="n">${stepDone(id) && id !== step ? "✓" : i + 1}</span>${esc(name)}</button></li>`).join("");
+  const j = S.job;
+  document.getElementById("jobline").innerHTML = j && j.running ? `<span class="spin"></span> ${esc(j.name)}…` : (j && j.error ? `<span style="color:var(--bad)">${esc(j.name)}: ${esc(j.error)}</span>` : "");
+}
+
+function render() {
+  if (!S) return;
+  renderRail();
+  const m = document.getElementById("main");
+  const keepScroll = window.scrollY;
+  const active = document.activeElement && document.activeElement.id;
+  if (active && ["f-case", "f-operator", "f-server", "f-token", "f-pin", "f-days", "u-search", "s-roots"].includes(active) && m.dataset.step === step) return; // don't clobber typing
+  m.dataset.step = step;
+  m.innerHTML = ({ case: vCase, machine: vMachine, choose: vChoose, files: vFiles, scan: vScan, run: vRun })[step]();
+  window.scrollTo(0, keepScroll);
+  if (step === "run") { const lg = document.getElementById("log"); if (lg) lg.scrollTop = lg.scrollHeight; }
+}
+
+function note(key) { const f = flash[key]; return f ? `<div class="msg ${f.kind}">${esc(f.text)}</div>` : ""; }
+function setFlash(key, kind, text) { flash[key] = { kind, text }; render(); }
+
+/* ---------- step 1 ---------- */
+function vCase() {
+  const c = S.config;
+  return `<h1>Case details</h1>
+  <p class="lede">These settings label every file collected from this machine. The case server is the machine your team set up to receive packages; leave it empty to keep the package on this machine (or the USB drive) instead.</p>
+  <form class="card" id="caseform">
+    <div class="grid2">
+      <label class="f">Case ID<input type="text" id="f-case" required value="${esc(c.case)}" placeholder="ACME-2026-014" autocomplete="off"></label>
+      <label class="f">Collected by<input type="text" id="f-operator" value="${esc(c.operator)}" autocomplete="off"></label>
+      <label class="f">Look back (days) for logs and user files<input type="number" id="f-days" min="1" max="3650" value="${esc(c.days)}"></label>
+    </div>
+    <h2>Case server</h2>
+    <div class="grid2">
+      <label class="f">Address<input type="text" id="f-server" value="${esc(c.server)}" placeholder="https://10.0.5.20:8443" autocomplete="off"></label>
+      <label class="f">Token${c.has_token ? " (set; type to replace)" : ""}<input type="password" id="f-token" placeholder="${c.has_token ? "••••••••" : ""}" autocomplete="off"></label>
+      <label class="f">Certificate pin<input type="text" id="f-pin" value="${esc(c.pin)}" placeholder="printed by 'ircollect serve'" autocomplete="off"></label>
+    </div>
+    <div class="row"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" id="testsrv">Test connection</button></div>
+    ${note("case")}
+  </form>
+  <div class="card"><div class="kv"><dt>Packages are written to</dt><dd>${esc(c.out)}</dd></div></div>`;
+}
+
+/* ---------- step 2 ---------- */
+function vMachine() {
+  const f = S.fingerprint;
+  const admin = f.is_admin ? `<div class="msg ok">Running with administrator rights. Protected logs and locked files can be collected.</div>`
+    : `<div class="msg warn">Not running as administrator. Many logs, registry hives and other users' files will be unreadable.${S.can_elevate ? "" : " Close this and start the collector as administrator or root."}</div>
+       ${S.can_elevate ? `<div class="row"><button class="btn primary" id="elevate" type="button">Restart as administrator</button><span class="muted">Your settings are carried over. You will be asked to approve.</span></div>` : ""}`;
+  const rows = [["Source ID", f.source_id], ["Hostname", f.fqdn || f.hostname], ["Platform", `${f.platform} · ${f.os || ""} ${f.os_version || ""}`], ["Hardware", `${f.vendor || ""} ${f.model || ""}`],
+    ["Serial", f.serial], ["Hardware UUID", f.hardware_uuid], ["Domain", f.domain], ["Addresses", (f.ips || []).join(", ")], ["Detected roles", (f.tags || []).join(", ")], ["Time zone", f.timezone]];
+  return `<h1>This machine</h1>
+  <p class="lede">Every file in the package is tagged with this source ID. It is built from hardware identifiers, so it stays the same if the IP address or hostname changes.</p>
+  ${admin}${note("machine")}
+  <div class="card"><dl class="kv">${rows.filter(r => r[1] && String(r[1]).trim()).map(r => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join("")}</dl></div>`;
+}
+
+/* ---------- step 3 ---------- */
+function vChoose() {
+  const groups = {};
+  S.categories.forEach(c => (groups[c.profile_name] = groups[c.profile_name] || []).push(c));
+  const onCount = S.categories.filter(c => c.on).length;
+  let total = 0, files = 0, have = false;
+  S.categories.forEach(c => { if (c.on && c.estimate) { have = true; total += c.estimate.bytes; files += c.estimate.files; } });
+  return `<h1>What to collect</h1>
+  <p class="lede">Tick what this case needs. Open a category to switch individual items off. "Estimate size" lists the files each category would copy, without copying anything.</p>
+  <div class="row">
+    <button class="btn" data-sel="defaults" type="button">Defaults</button><button class="btn" data-sel="all" type="button">All</button><button class="btn" data-sel="none" type="button">None</button>
+    <button class="btn" id="estimate" type="button" ${S.job.running ? "disabled" : ""}>Estimate size</button>
+    <span class="muted">${onCount} of ${S.categories.length} categories selected${have ? ` · about ${files.toLocaleString()} files, ${size(total)} before compression` : ""}</span>
+  </div>
+  ${Object.entries(groups).map(([g, cats]) => `<div class="card group"><h3>${esc(g)}</h3>${cats.map(catRow).join("")}</div>`).join("")}`;
+}
+function catRow(c) {
+  const badges = [];
+  if (c.requires_admin && !S.fingerprint.is_admin) badges.push(`<span class="chip warning">needs admin</span>`);
+  if (c.warning) badges.push(`<span class="chip alert" title="${esc(c.warning)}">sensitive</span>`);
+  if (c.estimate) badges.push(`<span class="chip">${c.estimate.files ? c.estimate.files.toLocaleString() + " files · " + size(c.estimate.bytes) : ""}${c.estimate.commands ? (c.estimate.files ? " · " : "") + c.estimate.commands + " commands" : ""}</span>`);
+  const open = expanded[c.key];
+  return `<div class="cat">
+    <div class="head"><input type="checkbox" data-cat="${esc(c.key)}" ${c.on ? "checked" : ""} aria-label="${esc(c.name)}">
+      <div><div class="name">${esc(c.name)}</div><div class="desc">${esc(c.description)}</div>${c.warning ? `<div class="desc" style="color:var(--bad)">${esc(c.warning)}</div>` : ""}
+      <button class="linkbtn" type="button" data-expand="${esc(c.key)}">${open ? "Hide" : "Show"} ${c.items.length} item${c.items.length === 1 ? "" : "s"}</button></div>
+      <div class="row" style="justify-content:flex-end">${badges.join("")}</div></div>
+    ${open ? `<div class="items">${c.items.map(it => `<label><input type="checkbox" data-item="${esc(it.key)}" ${it.on ? "checked" : ""} ${c.on ? "" : "disabled"}><span>${esc(it.name)} <span class="chip">${esc(it.type)}</span><div class="what">${esc(it.what)}</div></span></label>`).join("")}</div>` : ""}
+  </div>`;
+}
+
+/* ---------- step 4 ---------- */
+function vFiles() {
+  const u = S.userfiles;
+  let table = "";
+  if (u.done && userFiles) {
+    let list = userFiles;
+    if (userFilter === "suggested") list = list.filter(e => e.suggested || e.selected);
+    else if (userFilter === "risky") list = list.filter(e => e.risky);
+    else if (userFilter === "downloaded") list = list.filter(e => e.origin && e.origin.url);
+    if (userSearch) { const q = userSearch.toLowerCase(); list = list.filter(e => e.path.toLowerCase().includes(q) || ((e.origin || {}).url || "").toLowerCase().includes(q)); }
+    const shown = list.slice(0, 1500);
+    table = `<div class="row">
+      <select id="u-filter" aria-label="Show">${[["suggested", "Suggested and selected"], ["risky", "Risky file types"], ["downloaded", "Downloaded (has origin)"], ["all", "Everything"]].map(([v, t]) => `<option value="${v}" ${v === userFilter ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <input type="text" id="u-search" placeholder="Filter by path or URL" value="${esc(userSearch)}" style="max-width:280px">
+      <button class="btn" data-usel="suggested" type="button">Select suggested</button><button class="btn" data-usel="all-risky" type="button">Select all risky</button><button class="btn" data-usel="none" type="button">Select none</button>
+      <span class="muted">${u.selected} selected of ${u.count.toLocaleString()} files · showing ${shown.length}${list.length > shown.length ? " of " + list.length : ""}</span>
+    </div>
+    <div class="tablewrap"><table><thead><tr><th></th><th>File</th><th>Size</th><th>Modified</th><th>Type</th><th>Downloaded from</th></tr></thead><tbody>
+    ${shown.map(e => `<tr><td><input type="checkbox" data-ufile="${esc(e.path)}" ${e.selected ? "checked" : ""} ${e.ext === "app" ? "disabled" : ""} aria-label="include"></td>
+      <td class="path">${esc(e.path)}</td><td class="num">${size(e.size)}</td><td class="num">${esc(when(e.mtime))}</td>
+      <td>${e.risky ? `<span class="chip warning">${esc(e.ext || "no ext")}</span>` : `<span class="chip">${esc(e.ext || "—")}</span>`}${e.recent ? ` <span class="chip info">recent</span>` : ""}</td>
+      <td class="url">${esc((e.origin || {}).url || "")}${(e.origin || {}).referrer ? "<br>via " + esc(e.origin.referrer) : ""}${(e.origin || {}).agent ? "<br>by " + esc(e.origin.agent) : ""}</td></tr>`).join("")}
+    </tbody></table></div>`;
+  }
+  return `<h1>User files</h1>
+  <p class="lede">Phishing and social-engineering payloads land where users receive files: Downloads, Desktop, mail attachment caches, Temp. This lists them with where each was downloaded from, and suggests risky types changed recently. Only the files you tick are copied. They are stored neutralised so antivirus does not delete the package.</p>
+  <div class="card">
+    <div class="row">
+      <label class="f" style="max-width:160px">Changed within (days)<input type="number" id="u-days" min="1" max="3650" value="${esc(S.config.days)}"></label>
+      <label class="f" style="max-width:160px">Largest file to copy (MB)<input type="number" id="u-max" min="1" max="4096" value="50"></label>
+      <button class="btn primary" id="u-find" type="button" ${S.job.running ? "disabled" : ""} style="align-self:end">${u.done ? "Search again" : "Find user files"}</button>
+    </div>
+    <div class="muted" style="font-size:12.5px">Folders: ${esc(S.kit.user_roots.join("  ·  "))}</div>
+    ${note("files")}
+  </div>
+  ${S.job.running && S.job.name === "finding user files" ? `<div class="card"><div><span class="spin"></span> Listing and hashing files…</div><div class="log" style="height:120px">${esc(logLines.filter(l => l.includes("user files")).slice(-8).join("\n"))}</div></div>` : ""}
+  ${table}`;
+}
+
+/* ---------- step 5 ---------- */
+function vScan() {
+  const k = S.kit, sc = S.scan;
+  const kit = `<div class="stats">
+    <div class="stat"><b>${k.yara ? "Ready" : "Missing"}</b><span>YARA-X engine</span></div>
+    <div class="stat"><b>${k.rule_files}</b><span>YARA rule files</span></div>
+    <div class="stat"><b>${k.ioc_hashes.toLocaleString()}</b><span>hash IOCs</span></div>
+    <div class="stat"><b>${k.ioc_filenames.toLocaleString()}</b><span>filename IOCs</span></div>
+    <div class="stat"><b>${k.ioc_c2.toLocaleString()}</b><span>C2 IOCs (checked against collected evidence)</span></div>
+    <div class="stat"><b>${k.thor ? "Found" : "Not added"}</b><span>THOR Lite (optional)</span></div>
+  </div>`;
+  let results = "";
+  if (sc) {
+    const counts = { alert: 0, warning: 0, notice: 0 };
+    (sc.list || []).forEach(f => counts[f.level]++);
+    const shown = (sc.list || []).filter(f => showNotices || f.level !== "notice");
+    results = `<div class="card">
+      <div class="row"><h2>Results</h2><span class="chip alert">${counts.alert} alerts</span><span class="chip warning">${counts.warning} warnings</span><span class="chip notice">${counts.notice + (sc.suppressed || 0)} notices</span>
+      <span class="muted">${sc.files.toLocaleString()} files checked${sc.skipped_size ? ` (${sc.skipped_size.toLocaleString()} too large, names checked only)` : ""} · ${sc.selected} files will be included</span></div>
+      ${sc.yara_error ? `<div class="msg warn">YARA problem: ${esc(sc.yara_error)}</div>` : ""}
+      ${!sc.yara_used ? `<div class="msg warn">YARA was not used (no engine or rules in this kit); only IOC checks ran.</div>` : ""}
+      ${sc.suppressed ? `<div class="msg warn">${sc.suppressed.toLocaleString()} more low-score matches were counted but not listed (at most 50 per rule), so they cannot bury real alerts.</div>` : ""}
+      ${(sc.top_rules || []).length ? `<details><summary>Matches per rule</summary><table><tbody>${sc.top_rules.map(r => `<tr><td class="num">${r.count.toLocaleString()}</td><td style="font-family:var(--mono);font-size:11.5px">${esc(r.rule)}</td></tr>`).join("")}</tbody></table></details>` : ""}
+      <label class="row" style="font-size:13px"><input type="checkbox" id="s-notices" ${showNotices ? "checked" : ""}> Show notices (low-score matches, often harmless)</label>
+      ${shown.length ? `<div class="tablewrap"><table><thead><tr><th>Include</th><th>Level</th><th>Rule</th><th>File</th><th>Details</th></tr></thead><tbody>
+      ${shown.map(f => `<tr><td><input type="checkbox" data-sfile="${esc(f.path)}" ${f.selected ? "checked" : ""} aria-label="include"></td>
+        <td><span class="chip ${esc(f.level)}">${esc(f.level)} ${esc(f.score)}</span><div class="muted" style="font-size:11px">${esc(f.type)}</div></td>
+        <td style="font-family:var(--mono);font-size:11.5px">${esc(f.rule)}</td><td class="path">${esc(f.path)}<div class="muted">${size(f.size)} · ${esc(when(f.mtime))}</div></td>
+        <td>${esc(f.description || "")}${f.origin && f.origin.url ? `<div class="url muted" style="font-family:var(--mono);font-size:11px">from ${esc(f.origin.url)}</div>` : ""}${f.sha256 ? `<div class="muted" style="font-family:var(--mono);font-size:10.5px">${esc(f.sha256)}</div>` : ""}</td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="msg ok">${(sc.list || []).length ? "No alerts or warnings. Tick “Show notices” to see low-score matches." : "No matches."}</div>`}
+    </div>`;
+  }
+  const running = S.job.running && S.job.name === "threat scan";
+  return `<h1>Threat scan</h1>
+  <p class="lede">A THOR-Lite-style sweep before collecting: YARA rules over file contents, plus known-bad hashes and file names. Files that match are offered for the package; nothing else is copied. Known C2 domains and IPs are checked later, against everything collected.</p>
+  <div class="card">${kit}
+    <label class="f">Folders to scan (one per line; * allowed)<textarea id="s-roots">${esc((window._roots || k.default_roots).join("\n"))}</textarea></label>
+    <div class="row">
+      <label class="f" style="max-width:170px">Skip files larger than (MB)<input type="number" id="s-max" min="1" max="2048" value="64"></label>
+      <label class="f" style="max-width:190px">Pre-select matches scoring at least<input type="number" id="s-min" min="0" max="100" value="60"></label>
+      ${running ? `<button class="btn danger" id="cancel" type="button" style="align-self:end">Stop scan</button>` : `<button class="btn primary" id="s-run" type="button" style="align-self:end" ${S.job.running || (!k.yara && !k.ioc_hashes && !k.ioc_filenames) ? "disabled" : ""}>${sc ? "Scan again" : "Start scan"}</button>`}
+    </div>
+    <div class="muted" style="font-size:12.5px">Takes from a few minutes to an hour depending on the number of files. The machine stays usable; the scanner uses half the CPU cores.</div>
+    ${note("scan")}
+  </div>
+  ${running ? `<div class="card"><div><span class="spin"></span> Scanning…</div><div class="log" style="height:140px">${esc(logLines.filter(l => l.includes("scan:")).slice(-10).join("\n"))}</div></div>` : ""}
+  ${results}`;
+}
+
+/* ---------- step 6 ---------- */
+function vRun() {
+  const cats = S.categories.filter(c => c.on);
+  const r = S.result, running = S.job.running && S.job.name === "collection", uploading = S.job.running && S.job.name === "upload";
+  const sum = `<div class="stats">
+    <div class="stat"><b>${cats.length}</b><span>categories</span></div>
+    <div class="stat"><b>${S.userfiles.selected}</b><span>user files chosen</span></div>
+    <div class="stat"><b>${S.scan ? S.scan.selected : 0}</b><span>scan matches chosen</span></div>
+    <div class="stat"><b>${esc(S.config.case || "—")}</b><span>case</span></div>
+  </div>`;
+  let result = "";
+  if (r) {
+    const f = r.findings || {};
+    result = `<div class="card">
+      <h2>Package ready</h2>
+      <dl class="kv"><dt>File</dt><dd>${esc(r.zip)}</dd><dt>Size</dt><dd>${size(r.size)}</dd><dt>SHA-256</dt><dd>${esc(r.sha256)}</dd>
+      <dt>Files inside</dt><dd>${r.artifacts.toLocaleString()}</dd><dt>Steps</dt><dd>${r.steps} run, ${r.failed} failed</dd>
+      <dt>Threat findings</dt><dd>${f.alerts || 0} alerts, ${f.warnings || 0} warnings, ${f.notices || 0} notices, ${f.c2_hits || 0} C2 hits</dd></dl>
+      ${r.failures && r.failures.length ? `<details><summary>${r.failures.length} steps had problems</summary><ul>${r.failures.map(x => `<li style="font-size:12.5px">${esc(x)}</li>`).join("")}</ul></details>` : ""}
+      ${S.push ? `<div class="msg ok">Sent. Stored on the case server as ${esc(S.push.stored_as)}${S.push.seq ? " (receipt #" + esc(S.push.seq) + ")" : ""}; the server verified the hash.</div>` : ""}
+      ${S.push_error ? `<div class="msg bad">Upload failed: ${esc(S.push_error)}. The package is safe at the path above; you can try again or carry it on the drive.</div>` : ""}
+      <div class="row">
+        ${S.config.server ? `<button class="btn primary" id="push" type="button" ${S.job.running || S.push ? "disabled" : ""}>${uploading ? "Sending…" : "Send to case server"}</button>` : `<span class="muted">No case server set: the package stays where it is.</span>`}
+        <button class="btn" id="finish" type="button" ${S.job.running ? "disabled" : ""}>Finish and close</button>
+      </div>
+    </div>`;
+  }
+  return `<h1>Collect and send</h1>
+  <p class="lede">Check the summary, then collect. Nothing is sent anywhere until you press "Send to case server" afterwards.</p>
+  <div class="card">${sum}
+    <div class="row">${running ? `<button class="btn danger" id="cancel" type="button">Stop and package what was collected</button>` : `<button class="btn primary" id="collect" type="button" ${S.job.running ? "disabled" : ""}>${r ? "Collect again" : "Start collection"}</button>`}
+    ${!S.fingerprint.is_admin ? `<span class="chip warning">not administrator: some items will fail</span>` : ""}</div>
+    ${note("run")}
+  </div>
+  ${result}
+  <div class="card"><h2>Activity</h2><div class="log" id="log">${esc(logLines.join("\n"))}</div></div>`;
+}
+
+/* ---------- events ---------- */
+document.addEventListener("click", async (ev) => {
+  const t = ev.target.closest("button, input[type=checkbox]");
+  if (!t) return;
+  try {
+    if (t.id === "s-notices") { showNotices = t.checked; render(); return; }
+  if (t.dataset.step) { step = t.dataset.step; location.hash = step; if (step === "files" && S.userfiles.done) await loadUserFiles(); render(); window.scrollTo(0, 0); return; }
+    if (t.dataset.expand) { expanded[t.dataset.expand] = !expanded[t.dataset.expand]; render(); return; }
+    if (t.dataset.cat) { await api("/api/selection", { categories: { [t.dataset.cat]: t.checked } }); return refresh(); }
+    if (t.dataset.item) { await api("/api/selection", { items: { [t.dataset.item]: t.checked } }); return refresh(); }
+    if (t.dataset.sel) {
+      const cats = {}; S.categories.forEach(c => cats[c.key] = t.dataset.sel === "all" ? true : t.dataset.sel === "none" ? false : c.default);
+      await api("/api/selection", { categories: cats }); return refresh();
+    }
+    if (t.dataset.ufile) { await api("/api/userfiles/select", { paths: { [t.dataset.ufile]: t.checked } }); const e = userFiles.find(x => x.path === t.dataset.ufile); if (e) e.selected = t.checked; return refresh(); }
+    if (t.dataset.usel) { await api("/api/userfiles/select", { mode: t.dataset.usel }); await loadUserFiles(); return refresh(); }
+    if (t.dataset.sfile) { await api("/api/scan/select", { paths: { [t.dataset.sfile]: t.checked } }); return refresh(); }
+    switch (t.id) {
+      case "testsrv": await saveCase(true); { const r = await api("/api/test-server", {}); setFlash("case", "ok", r.message); } return;
+      case "elevate": {
+        const r = await api("/api/elevate", {});
+        setFlash("machine", "ok", "Waiting for the administrator copy to start…");
+        let tries = 0;
+        const probe = () => { const img = new Image(); img.onload = async () => { try { await api("/api/quit", {}); } catch {} location.href = r.url; };
+          img.onerror = () => { if (++tries < 120) setTimeout(probe, 1000); else setFlash("machine", "bad", "The administrator copy did not start. Approve the prompt, or start the collector as administrator yourself."); };
+          img.src = r.ping + "?" + Date.now(); };
+        probe(); return;
+      }
+      case "estimate": await api("/api/estimate", {}); return refresh();
+      case "u-find": flash.files = null; await api("/api/userfiles/find", { days: +document.getElementById("u-days").value, max_size_mb: +document.getElementById("u-max").value }); userFiles = null; return refresh();
+      case "s-run": {
+        window._roots = document.getElementById("s-roots").value.split("\n").map(s => s.trim()).filter(Boolean);
+        flash.scan = null;
+        await api("/api/scan", { roots: window._roots, max_size_mb: +document.getElementById("s-max").value, min_score: +document.getElementById("s-min").value }); return refresh();
+      }
+      case "cancel": await api("/api/cancel", {}); return refresh();
+      case "collect": flash.run = null; await api("/api/collect", {}); return refresh();
+      case "push": await api("/api/push", {}); return refresh();
+      case "finish": case "quit":
+        if (S.job.running && !confirm("A job is still running. Stop it and close?")) return;
+        await api("/api/quit", {}); document.body.innerHTML = `<main style="padding:40px"><h1>Collector closed</h1><p class="lede">You can close this tab.${S.result ? " The package is at " + esc(S.result.zip) + "." : ""}</p></main>`; return;
+    }
+  } catch (e) {
+    setFlash({ case: "case", machine: "machine", files: "files", scan: "scan", run: "run" }[step] || "run", "bad", e.message);
+  }
+});
+document.addEventListener("submit", async (ev) => {
+  if (ev.target.id !== "caseform") return;
+  ev.preventDefault();
+  try { await saveCase(false); setFlash("case", "ok", "Saved."); } catch (e) { setFlash("case", "bad", e.message); }
+});
+document.addEventListener("change", async (ev) => {
+  if (ev.target.id === "u-filter") { userFilter = ev.target.value; render(); }
+});
+document.addEventListener("input", (ev) => {
+  if (ev.target.id === "u-search") { userSearch = ev.target.value; clearTimeout(window._st); window._st = setTimeout(() => { const pos = ev.target.selectionStart; document.getElementById("main").dataset.step = ""; render(); const el = document.getElementById("u-search"); if (el) { el.focus(); el.setSelectionRange(pos, pos); } }, 250); }
+});
+async function saveCase(quiet) {
+  await api("/api/config", { Case: document.getElementById("f-case").value, Operator: document.getElementById("f-operator").value,
+    Server: document.getElementById("f-server").value, Token: document.getElementById("f-token").value, Pin: document.getElementById("f-pin").value,
+    Days: +document.getElementById("f-days").value });
+  await refresh();
+}
+async function loadUserFiles() { userFiles = await api("/api/userfiles"); }
+
+let wasRunning = false;
+async function tick() {
+  await refresh();
+  if (S && wasRunning && !S.job.running && S.userfiles.done && (step === "files")) { await loadUserFiles(); render(); }
+  if (S) wasRunning = S.job.running;
+  setTimeout(tick, S && S.job.running ? 1000 : 3000);
+}
+history.replaceState(null, "", location.pathname + location.hash);
+tick();
+</script>
+</body>
+</html>

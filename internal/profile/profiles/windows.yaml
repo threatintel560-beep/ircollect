@@ -1,0 +1,657 @@
+id: windows
+name: Windows host
+description: Windows workstations and servers, including domain controllers, IIS, Exchange and AD FS.
+kind: host
+match: [windows]
+categories:
+
+  - id: system
+    name: System information
+    description: OS, patches, installed software, time settings
+    default: true
+    items:
+      - id: systeminfo
+        name: systeminfo
+        type: command
+        cmd: systeminfo /fo csv
+        out: systeminfo.csv
+      - id: hotfixes
+        name: Installed updates
+        type: command
+        shell: powershell
+        cmd: Get-HotFix | Select-Object HotFixID,Description,InstalledOn,InstalledBy | ConvertTo-Csv -NoTypeInformation
+        out: hotfixes.csv
+      - id: software
+        name: Installed software
+        type: command
+        shell: powershell
+        cmd: |
+          $k='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+          Get-ItemProperty $k -ErrorAction SilentlyContinue | Where-Object DisplayName | Select-Object DisplayName,DisplayVersion,Publisher,InstallDate,InstallLocation,PSChildName | ConvertTo-Csv -NoTypeInformation
+        out: software.csv
+      - id: time
+        name: Time zone and time sync
+        type: command
+        cmd: tzutil /g & echo. & w32tm /query /status & w32tm /query /configuration
+      - id: env
+        name: System environment variables
+        type: command
+        cmd: set
+
+  - id: volatile
+    name: Running state
+    description: Processes with command lines and hashes, network connections, sessions, DNS cache
+    default: true
+    items:
+      - id: processes
+        name: Processes with command lines
+        type: command
+        shell: powershell
+        cmd: Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine,CreationDate,SessionId,@{n='Owner';e={$o=Invoke-CimMethod -InputObject $_ -MethodName GetOwner -ErrorAction SilentlyContinue; if($o.User){"$($o.Domain)\$($o.User)"}}} | ConvertTo-Csv -NoTypeInformation
+        out: processes.csv
+      - id: process_hashes
+        name: Hashes and signatures of running binaries
+        type: command
+        shell: powershell
+        timeout: 1800
+        cmd: |
+          Get-CimInstance Win32_Process | Where-Object ExecutablePath | Select-Object -ExpandProperty ExecutablePath -Unique | ForEach-Object {
+            $h = Get-FileHash -Algorithm SHA256 -LiteralPath $_ -ErrorAction SilentlyContinue
+            $s = Get-AuthenticodeSignature -LiteralPath $_ -ErrorAction SilentlyContinue
+            [pscustomobject]@{Path=$_; SHA256=$h.Hash; Signature=$s.Status; Signer=$s.SignerCertificate.Subject}
+          } | ConvertTo-Csv -NoTypeInformation
+        out: process_hashes.csv
+      - id: modules
+        name: Loaded DLLs per process
+        type: command
+        cmd: tasklist /m /fo csv
+        out: modules.csv
+      - id: services_running
+        name: Processes per service
+        type: command
+        cmd: tasklist /svc /fo csv
+        out: tasklist_svc.csv
+      - id: netstat
+        name: Network connections with owning process
+        type: command
+        cmd: netstat -anob
+      - id: tcp
+        name: TCP connections (structured)
+        type: command
+        shell: powershell
+        cmd: Get-NetTCPConnection | Select-Object LocalAddress,LocalPort,RemoteAddress,RemotePort,State,OwningProcess,CreationTime | ConvertTo-Csv -NoTypeInformation
+        out: tcp.csv
+      - id: udp
+        name: UDP endpoints
+        type: command
+        shell: powershell
+        cmd: Get-NetUDPEndpoint | Select-Object LocalAddress,LocalPort,OwningProcess,CreationTime | ConvertTo-Csv -NoTypeInformation
+        out: udp.csv
+      - id: dns_cache
+        name: DNS client cache
+        type: command
+        cmd: ipconfig /displaydns
+      - id: arp
+        name: ARP and neighbour table
+        type: command
+        cmd: arp -a
+      - id: routes
+        name: Routing table
+        type: command
+        cmd: route print
+      - id: ipconfig
+        name: Interfaces
+        type: command
+        cmd: ipconfig /all
+      - id: sessions
+        name: Logged-on users and SMB sessions
+        type: command
+        cmd: query user & echo. & net session & echo. & net use
+      - id: shares
+        name: Shares
+        type: command
+        cmd: net share
+      - id: named_pipes
+        name: Named pipes
+        type: command
+        shell: powershell
+        cmd: Get-ChildItem \\.\pipe\ | Select-Object -ExpandProperty Name
+
+  - id: eventlogs
+    name: Key event logs
+    description: Security, System, PowerShell, Sysmon, RDP, WinRM, Defender, scheduled tasks and more
+    default: true
+    requires_admin: true
+    items:
+      - id: evtx
+        name: Export key event logs
+        type: command
+        shell: powershell
+        timeout: 3600
+        cmd: |
+          $logs = @('Security','System','Application','Windows PowerShell','Setup',
+            'Microsoft-Windows-PowerShell/Operational','Microsoft-Windows-Sysmon/Operational',
+            'Microsoft-Windows-TaskScheduler/Operational','Microsoft-Windows-WMI-Activity/Operational',
+            'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational',
+            'Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational',
+            'Microsoft-Windows-TerminalServices-RDPClient/Operational',
+            'Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational',
+            'Microsoft-Windows-WinRM/Operational','Microsoft-Windows-Windows Defender/Operational',
+            'Microsoft-Windows-Bits-Client/Operational','Microsoft-Windows-SMBServer/Security',
+            'Microsoft-Windows-SMBClient/Security','Microsoft-Windows-NTLM/Operational',
+            'Microsoft-Windows-Windows Firewall With Advanced Security/Firewall',
+            'Microsoft-Windows-DNS-Client/Operational','Microsoft-Windows-CodeIntegrity/Operational',
+            'Microsoft-Windows-AppLocker/EXE and DLL','Microsoft-Windows-AppLocker/MSI and Script',
+            'Microsoft-Windows-Shell-Core/Operational','Microsoft-Windows-DriverFrameworks-UserMode/Operational',
+            'Microsoft-Windows-Kernel-PnP/Configuration','Microsoft-Windows-Security-Mitigations/KernelMode',
+            'Microsoft-Windows-LSA/Operational','Microsoft-Windows-CAPI2/Operational',
+            'OpenSSH/Operational','Microsoft-Windows-OpenSSH/Operational',
+            'Directory Service','DNS Server','DFS Replication','Active Directory Web Services',
+            'AD FS/Admin','Microsoft-Windows-CertificateServicesClient-Lifecycle-System/Operational',
+            'Microsoft-Windows-VHDMP-Operational','Microsoft-Windows-VHDMP/Operational',
+            'Microsoft-Windows-SmartScreen/Debug','Microsoft-Windows-AppXDeploymentServer/Operational',
+            'Microsoft-Windows-PrintService/Operational','Microsoft-Windows-Partition/Diagnostic')
+          foreach ($l in $logs) {
+            $f = Join-Path '{out}' (($l -replace '[\\/:*?"<>| ]','_') + '.evtx')
+            wevtutil epl "$l" "$f" 2>$null
+            if ($LASTEXITCODE -eq 0) { "OK      $l" } else { "absent  $l" }
+          }
+        out: export-summary.txt
+
+  - id: eventlogs_all
+    name: All event log files
+    description: Every .evtx under winevt\Logs (locked files are read from a shadow copy)
+    default: false
+    requires_admin: true
+    items:
+      - id: evtx_all
+        name: winevt\Logs\*.evtx
+        type: files
+        paths: ['%SystemRoot%\System32\winevt\Logs\*.evtx']
+
+  - id: registry
+    name: Registry hives
+    description: SYSTEM, SOFTWARE, SAM, SECURITY, user NTUSER/UsrClass, Amcache
+    default: true
+    requires_admin: true
+    items:
+      - id: system_hives
+        name: Save HKLM hives
+        type: command
+        cmd: 'reg save HKLM\SYSTEM "{out}\SYSTEM" /y & reg save HKLM\SOFTWARE "{out}\SOFTWARE" /y & reg save HKLM\SAM "{out}\SAM" /y & reg save HKLM\SECURITY "{out}\SECURITY" /y'
+        out: reg-save.txt
+      - id: user_hives
+        name: User NTUSER.DAT and UsrClass.dat
+        type: files
+        paths:
+          - 'C:\Users\*\NTUSER.DAT'
+          - 'C:\Users\*\NTUSER.DAT.LOG*'
+          - 'C:\Users\*\AppData\Local\Microsoft\Windows\UsrClass.dat'
+          - 'C:\Users\*\AppData\Local\Microsoft\Windows\UsrClass.dat.LOG*'
+          - '%SystemRoot%\ServiceProfiles\*\NTUSER.DAT'
+      - id: amcache
+        name: Amcache
+        type: files
+        paths: ['%SystemRoot%\appcompat\Programs\Amcache.hve*']
+
+  - id: execution
+    name: Execution and user activity
+    description: Prefetch, SRUM, PCA, recent files, jump lists, PowerShell history, WER
+    default: true
+    requires_admin: true
+    items:
+      - id: prefetch
+        name: Prefetch
+        type: files
+        paths: ['%SystemRoot%\Prefetch\*.pf']
+      - id: srum
+        name: SRUM database
+        type: files
+        paths: ['%SystemRoot%\System32\sru\*']
+      - id: pca
+        name: Program Compatibility Assistant
+        type: files
+        paths: ['%SystemRoot%\appcompat\pca\*']
+      - id: ps_history
+        name: PowerShell console history
+        type: files
+        paths:
+          - 'C:\Users\*\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine\*.txt'
+          - '%SystemRoot%\System32\config\systemprofile\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine\*.txt'
+      - id: recent
+        name: Recent files and jump lists
+        type: files
+        recursive: true
+        paths:
+          - 'C:\Users\*\AppData\Roaming\Microsoft\Windows\Recent'
+      - id: rdp_cache
+        name: RDP client bitmap cache and saved connections
+        type: files
+        recursive: true
+        max_size_mb: 200
+        paths:
+          - 'C:\Users\*\AppData\Local\Microsoft\Terminal Server Client\Cache'
+          - 'C:\Users\*\Documents\*.rdp'
+      - id: wer
+        name: Windows Error Reporting
+        type: files
+        recursive: true
+        max_size_mb: 50
+        paths: ['C:\ProgramData\Microsoft\Windows\WER']
+      - id: usn
+        name: USN journal (file system change log)
+        type: command
+        timeout: 3600
+        cmd: 'fsutil usn readjournal C: csv'
+        out: usn_C.csv
+      - id: bits
+        name: BITS jobs
+        type: command
+        cmd: bitsadmin /list /allusers /verbose
+
+  - id: persistence
+    name: Persistence
+    description: Services, scheduled tasks, Run keys, WMI subscriptions, startup folders, drivers
+    default: true
+    items:
+      - id: services
+        name: Services
+        type: command
+        shell: powershell
+        cmd: Get-CimInstance Win32_Service | Select-Object Name,DisplayName,State,StartMode,PathName,StartName,ProcessId,Description | ConvertTo-Csv -NoTypeInformation
+        out: services.csv
+      - id: tasks
+        name: Scheduled tasks
+        type: command
+        cmd: schtasks /query /fo csv /v
+        out: schtasks.csv
+      - id: task_files
+        name: Scheduled task definitions
+        type: files
+        recursive: true
+        paths: ['%SystemRoot%\System32\Tasks']
+      - id: run_keys
+        name: Autostart registry locations
+        type: command
+        shell: powershell
+        cmd: |
+          $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run','HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce',
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run','HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run',
+            'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon','HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\*',
+            'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SilentProcessExit\*','HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows',
+            'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa','HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager',
+            'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors\*','HKLM:\SYSTEM\CurrentControlSet\Control\NetworkProvider\Order',
+            'HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\*','HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\*'
+          foreach ($k in $keys) { Get-ItemProperty -Path $k -ErrorAction SilentlyContinue | ForEach-Object { "=== $($_.PSPath -replace '^.*::','')"; $_ | Format-List | Out-String -Width 4096 } }
+          Get-ChildItem 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue | ForEach-Object {
+            foreach ($sub in 'Software\Microsoft\Windows\CurrentVersion\Run','Software\Microsoft\Windows\CurrentVersion\RunOnce','Software\Microsoft\Windows NT\CurrentVersion\Winlogon','Environment') {
+              $p = "Registry::$($_.Name)\$sub"; $v = Get-ItemProperty -Path $p -ErrorAction SilentlyContinue
+              if ($v) { "=== $p"; $v | Format-List | Out-String -Width 4096 } } }
+      - id: wmi
+        name: WMI event subscriptions
+        type: command
+        shell: powershell
+        cmd: |
+          foreach ($c in '__EventFilter','__EventConsumer','__FilterToConsumerBinding') {
+            "=== $c"; Get-CimInstance -Namespace root/subscription -ClassName $c -ErrorAction SilentlyContinue | Format-List * | Out-String -Width 4096 }
+      - id: startup
+        name: Startup folders
+        type: files
+        paths:
+          - 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\*'
+          - 'C:\Users\*\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\*'
+      - id: drivers
+        name: Drivers
+        type: command
+        cmd: driverquery /v /fo csv
+        out: drivers.csv
+      - id: autorunsc
+        name: Sysinternals Autoruns (if bundled)
+        type: tool
+        tool: ['autorunsc64.exe', 'autoruns/autorunsc64.exe', 'autorunsc.exe', 'autoruns/autorunsc.exe']
+        args: '-accepteula -nobanner -a * -c -h -s -o "{out}\autoruns.csv" *'
+
+  - id: accounts
+    name: Accounts
+    description: Local users and groups, user profiles, saved credentials list
+    default: true
+    items:
+      - id: local_users
+        name: Local users
+        type: command
+        shell: powershell
+        cmd: Get-LocalUser | Select-Object Name,Enabled,SID,LastLogon,PasswordLastSet,PasswordExpires,Description | ConvertTo-Csv -NoTypeInformation
+        out: local_users.csv
+      - id: admins
+        name: Local groups and members
+        type: command
+        cmd: net localgroup administrators & net localgroup "Remote Desktop Users" & net localgroup "Remote Management Users"
+      - id: profiles
+        name: User profile folders
+        type: command
+        shell: powershell
+        cmd: Get-CimInstance Win32_UserProfile | Select-Object SID,LocalPath,LastUseTime,Loaded,Special | ConvertTo-Csv -NoTypeInformation
+        out: user_profiles.csv
+      - id: cmdkey
+        name: Saved credentials (names only)
+        type: command
+        cmd: cmdkey /list
+      - id: whoami
+        name: Collector context
+        type: command
+        cmd: whoami /all
+
+  - id: network_config
+    name: Network and firewall configuration
+    description: Firewall rules, port proxies (attacker tunnels), proxy settings, hosts file
+    default: true
+    items:
+      - id: firewall
+        name: Firewall profiles and rules
+        type: command
+        cmd: netsh advfirewall show allprofiles & netsh advfirewall firewall show rule name=all verbose
+      - id: portproxy
+        name: Port proxies
+        type: command
+        cmd: netsh interface portproxy show all
+      - id: proxy
+        name: WinHTTP proxy
+        type: command
+        cmd: netsh winhttp show proxy
+      - id: hosts
+        name: hosts and network config files
+        type: files
+        paths: ['%SystemRoot%\System32\drivers\etc\*']
+      - id: wifi
+        name: Wireless profiles
+        type: command
+        cmd: netsh wlan show profiles
+
+  - id: defender
+    name: Defender and security tools
+    description: Detections, exclusions (attackers add them), protection status, MPLog
+    default: true
+    items:
+      - id: mp_status
+        name: Defender status and exclusions
+        type: command
+        shell: powershell
+        cmd: |
+          "=== Get-MpComputerStatus"; Get-MpComputerStatus | Format-List * | Out-String -Width 4096
+          "=== Get-MpPreference"; Get-MpPreference | Format-List * | Out-String -Width 4096
+          "=== Get-MpThreatDetection"; Get-MpThreatDetection | Format-List * | Out-String -Width 4096
+      - id: mplog
+        name: Defender support logs
+        type: files
+        paths: ['C:\ProgramData\Microsoft\Windows Defender\Support\*']
+      - id: av_products
+        name: Registered antivirus products
+        type: command
+        shell: powershell
+        cmd: Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue | Format-List * | Out-String -Width 4096
+
+  - id: suspicious_files
+    name: Executables in user-writable places
+    description: Hash list of scripts and binaries under Users, ProgramData, Temp, Public
+    default: true
+    items:
+      - id: writable_exec
+        name: Hash executables and scripts
+        type: command
+        shell: powershell
+        timeout: 3600
+        cmd: |
+          $roots = 'C:\Users','C:\ProgramData','C:\Windows\Temp','C:\PerfLogs','C:\Windows\Tasks','C:\Windows\Tracing'
+          $ext = '.exe','.dll','.sys','.ps1','.psm1','.bat','.cmd','.vbs','.js','.jse','.hta','.wsf','.scr','.lnk','.jar','.msi','.aspx','.ashx'
+          foreach ($r in $roots) { Get-ChildItem -LiteralPath $r -Recurse -Force -File -ErrorAction SilentlyContinue |
+            Where-Object { $ext -contains $_.Extension.ToLower() -and $_.Length -lt 100MB } | ForEach-Object {
+              [pscustomobject]@{Path=$_.FullName; Size=$_.Length; Created=$_.CreationTimeUtc.ToString('o'); Modified=$_.LastWriteTimeUtc.ToString('o');
+                SHA256=(Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName -ErrorAction SilentlyContinue).Hash } } } | ConvertTo-Csv -NoTypeInformation
+        out: writable_executables.csv
+
+  - id: user_files
+    name: User-delivered files
+    description: Downloads, Desktop, Outlook/Teams attachments, Temp. Lists everything with download origin (Mark-of-the-Web); copies risky, recent files
+    default: true
+    items:
+      - id: delivered
+        name: Inventory and copy risky recent files
+        type: userfiles
+        max_size_mb: 50
+
+  - id: browsers
+    name: Browser history and downloads
+    description: Chrome, Edge, Brave and Firefox history databases, including download records with source URLs
+    default: true
+    requires_admin: true
+    items:
+      - id: chromium
+        name: Chromium-based browsers (Chrome, Edge, Brave)
+        type: files
+        paths:
+          - 'C:\Users\*\AppData\Local\Google\Chrome\User Data\*\History'
+          - 'C:\Users\*\AppData\Local\Google\Chrome\User Data\*\History-journal'
+          - 'C:\Users\*\AppData\Local\Microsoft\Edge\User Data\*\History'
+          - 'C:\Users\*\AppData\Local\Microsoft\Edge\User Data\*\History-journal'
+          - 'C:\Users\*\AppData\Local\BraveSoftware\Brave-Browser\User Data\*\History'
+          - 'C:\Users\*\AppData\Local\BraveSoftware\Brave-Browser\User Data\*\History-journal'
+          - 'C:\Users\*\AppData\Local\Google\Chrome\User Data\*\Preferences'
+          - 'C:\Users\*\AppData\Local\Microsoft\Edge\User Data\*\Preferences'
+      - id: chromium_extensions
+        name: Installed browser extensions (manifests)
+        type: files
+        recursive: true
+        max_size_mb: 5
+        paths:
+          - 'C:\Users\*\AppData\Local\Google\Chrome\User Data\*\Extensions\*\*\manifest.json'
+          - 'C:\Users\*\AppData\Local\Microsoft\Edge\User Data\*\Extensions\*\*\manifest.json'
+      - id: firefox
+        name: Firefox
+        type: files
+        paths:
+          - 'C:\Users\*\AppData\Roaming\Mozilla\Firefox\Profiles\*\places.sqlite'
+          - 'C:\Users\*\AppData\Roaming\Mozilla\Firefox\Profiles\*\places.sqlite-wal'
+          - 'C:\Users\*\AppData\Roaming\Mozilla\Firefox\Profiles\*\downloads.sqlite'
+          - 'C:\Users\*\AppData\Roaming\Mozilla\Firefox\Profiles\*\extensions.json'
+
+  - id: threat_scan
+    name: Threat scan (YARA + IOCs)
+    description: Scans user-writable folders with the kit's YARA rules and hash, filename and C2 indicators; copies matching files (neutralised)
+    default: false
+    warning: Reads every file under Users, ProgramData and Temp; can take 10-60 minutes and uses CPU.
+    items:
+      - id: yara_ioc
+        name: YARA and IOC scan
+        type: scan
+        max_size_mb: 64
+        min_score: 60
+
+  - id: thor_lite
+    name: THOR Lite (if licensed copy in tools)
+    description: Runs Nextron THOR Lite when you have placed it and its licence in tools/thor-lite
+    default: false
+    requires_admin: true
+    items:
+      - id: thor
+        name: THOR Lite
+        type: tool
+        in_tool_dir: true
+        timeout: 14400
+        tool: ['thor-lite/thor64-lite.exe', 'thor-lite/thor-lite.exe', 'thor-lite/thor64.exe']
+        args: '--nocsv --htmlfile "{out}\thor.html" --logfile "{out}\thor.txt"'
+
+  - id: file_listing
+    name: Full file system listing (slow)
+    description: Every file on C with sizes and timestamps, for timelining
+    default: false
+    items:
+      - id: listing
+        name: File listing of C:\
+        type: command
+        shell: powershell
+        timeout: 14400
+        cmd: Get-ChildItem -LiteralPath 'C:\' -Recurse -Force -ErrorAction SilentlyContinue | Select-Object FullName,Length,Attributes,@{n='CreatedUtc';e={$_.CreationTimeUtc.ToString('o')}},@{n='ModifiedUtc';e={$_.LastWriteTimeUtc.ToString('o')}},@{n='AccessedUtc';e={$_.LastAccessTimeUtc.ToString('o')}} | ConvertTo-Csv -NoTypeInformation
+        out: filelisting_C.csv
+
+  - id: iis
+    name: IIS web server
+    description: IIS and HTTP.sys logs, config, hashes of web scripts (web shell hunting)
+    default: true
+    requires_tags: [iis]
+    items:
+      - id: iis_logs
+        name: IIS logs
+        type: files
+        recursive: true
+        paths: ['C:\inetpub\logs\LogFiles', '%SystemRoot%\System32\LogFiles\HTTPERR']
+      - id: iis_config
+        name: applicationHost.config
+        type: files
+        paths: ['%SystemRoot%\System32\inetsrv\config\*.config']
+      - id: webroot_hashes
+        name: Web script hashes
+        type: command
+        shell: powershell
+        timeout: 3600
+        cmd: |
+          Import-Module WebAdministration -ErrorAction SilentlyContinue
+          $roots = @('C:\inetpub') + (Get-Website -ErrorAction SilentlyContinue | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_.PhysicalPath) })
+          $roots | Sort-Object -Unique | ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -Force -File -Include *.aspx,*.ashx,*.asmx,*.asp,*.config,*.dll,*.php,*.jsp -ErrorAction SilentlyContinue } |
+            ForEach-Object { [pscustomobject]@{Path=$_.FullName; Size=$_.Length; Created=$_.CreationTimeUtc.ToString('o'); Modified=$_.LastWriteTimeUtc.ToString('o'); SHA256=(Get-FileHash -LiteralPath $_.FullName).Hash} } | ConvertTo-Csv -NoTypeInformation
+        out: webroot_hashes.csv
+
+  - id: exchange
+    name: Exchange server
+    description: HttpProxy, ECP and OWA logs, OWA/ECP script hashes (ProxyShell/ProxyLogon-style web shells)
+    default: true
+    requires_tags: [exchange]
+    requires_admin: true
+    items:
+      - id: httpproxy
+        name: HttpProxy logs
+        type: files
+        recursive: true
+        paths: ['{var:exchange_path}\Logging\HttpProxy']
+        requires_vars: [exchange_path]
+      - id: ecp
+        name: ECP server logs
+        type: files
+        recursive: true
+        paths: ['{var:exchange_path}\Logging\ECP\Server']
+        requires_vars: [exchange_path]
+      - id: owa_hashes
+        name: OWA and ECP script hashes
+        type: command
+        shell: powershell
+        requires_vars: [exchange_path]
+        cmd: |
+          '{var:exchange_path}\FrontEnd\HttpProxy','C:\inetpub\wwwroot\aspnet_client' | ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -Force -File -Include *.aspx,*.ashx,*.js,*.dll -ErrorAction SilentlyContinue } |
+            ForEach-Object { [pscustomobject]@{Path=$_.FullName; Size=$_.Length; Created=$_.CreationTimeUtc.ToString('o'); Modified=$_.LastWriteTimeUtc.ToString('o'); SHA256=(Get-FileHash -LiteralPath $_.FullName).Hash} } | ConvertTo-Csv -NoTypeInformation
+        out: exchange_web_hashes.csv
+
+  - id: domain_controller
+    name: Domain controller
+    description: Users, computers, privileged groups, trusts, GPOs and SYSVOL scripts
+    default: true
+    requires_tags: [domain-controller]
+    requires_admin: true
+    items:
+      - id: ad_users
+        name: AD users
+        type: command
+        shell: powershell
+        timeout: 3600
+        cmd: Import-Module ActiveDirectory; Get-ADUser -Filter * -Properties whenCreated,whenChanged,lastLogonTimestamp,pwdLastSet,adminCount,servicePrincipalName,userAccountControl,memberOf,description,sIDHistory | Select-Object SamAccountName,UserPrincipalName,Enabled,whenCreated,whenChanged,@{n='LastLogon';e={[datetime]::FromFileTimeUtc($_.lastLogonTimestamp)}},@{n='PwdLastSet';e={[datetime]::FromFileTimeUtc($_.pwdLastSet)}},adminCount,@{n='SPNs';e={$_.servicePrincipalName -join ';'}},userAccountControl,@{n='SIDHistory';e={$_.sIDHistory -join ';'}},description | ConvertTo-Csv -NoTypeInformation
+        out: ad_users.csv
+      - id: ad_computers
+        name: AD computers
+        type: command
+        shell: powershell
+        timeout: 3600
+        cmd: Import-Module ActiveDirectory; Get-ADComputer -Filter * -Properties whenCreated,lastLogonTimestamp,operatingSystem,operatingSystemVersion,dNSHostName,msDS-AllowedToDelegateTo,TrustedForDelegation | Select-Object Name,DNSHostName,Enabled,operatingSystem,operatingSystemVersion,whenCreated,@{n='LastLogon';e={[datetime]::FromFileTimeUtc($_.lastLogonTimestamp)}},TrustedForDelegation,@{n='DelegateTo';e={$_.'msDS-AllowedToDelegateTo' -join ';'}} | ConvertTo-Csv -NoTypeInformation
+        out: ad_computers.csv
+      - id: priv_groups
+        name: Privileged group members
+        type: command
+        shell: powershell
+        cmd: Import-Module ActiveDirectory; foreach ($g in 'Domain Admins','Enterprise Admins','Schema Admins','Administrators','Account Operators','Backup Operators','Server Operators','DnsAdmins','Group Policy Creator Owners','Protected Users') { "=== $g"; Get-ADGroupMember -Identity $g -Recursive -ErrorAction SilentlyContinue | Select-Object SamAccountName,objectClass,distinguishedName | Format-Table -AutoSize | Out-String -Width 4096 }
+      - id: krbtgt
+        name: KRBTGT password age
+        type: command
+        shell: powershell
+        cmd: Import-Module ActiveDirectory; Get-ADUser krbtgt -Properties pwdLastSet,whenChanged | Select-Object Name,@{n='PwdLastSet';e={[datetime]::FromFileTimeUtc($_.pwdLastSet)}},whenChanged | Format-List
+      - id: trusts
+        name: Domain trusts
+        type: command
+        shell: powershell
+        cmd: Import-Module ActiveDirectory; Get-ADTrust -Filter * | Format-List * | Out-String -Width 4096
+      - id: gpos
+        name: Group Policy objects
+        type: command
+        shell: powershell
+        cmd: Import-Module GroupPolicy; Get-GPO -All | Select-Object DisplayName,Id,GpoStatus,CreationTime,ModificationTime | ConvertTo-Csv -NoTypeInformation
+        out: gpos.csv
+      - id: sysvol
+        name: SYSVOL policies and scripts
+        type: files
+        recursive: true
+        max_size_mb: 50
+        paths: ['%SystemRoot%\SYSVOL\domain\Policies', '%SystemRoot%\SYSVOL\domain\scripts']
+
+  - id: ntds
+    name: NTDS.dit (all domain password hashes)
+    description: Offline copy of the AD database via ntdsutil IFM
+    default: false
+    requires_tags: [domain-controller]
+    requires_admin: true
+    warning: Contains every domain password hash. Collect only if the engagement letter allows it, and protect the package accordingly.
+    items:
+      - id: ifm
+        name: ntdsutil IFM
+        type: command
+        timeout: 7200
+        cmd: 'ntdsutil "activate instance ntds" "ifm" "create full {out}\ifm" quit quit'
+        out: ntdsutil.txt
+
+  - id: adfs
+    name: AD FS
+    description: Token-signing certificates, relying parties, claim rules (Golden SAML checks)
+    default: true
+    requires_tags: [adfs]
+    requires_admin: true
+    items:
+      - id: adfs_config
+        name: AD FS configuration
+        type: command
+        shell: powershell
+        cmd: |
+          "=== Properties"; Get-AdfsProperties | Format-List * | Out-String -Width 4096
+          "=== Certificates"; Get-AdfsCertificate | Format-List * | Out-String -Width 4096
+          "=== Relying parties"; Get-AdfsRelyingPartyTrust | Format-List * | Out-String -Width 4096
+          "=== Claims providers"; Get-AdfsClaimsProviderTrust | Format-List * | Out-String -Width 4096
+
+  - id: memory
+    name: Memory image
+    description: Full RAM capture with winpmem (must be in the tools folder)
+    default: false
+    requires_admin: true
+    warning: Needs free space equal to installed RAM in the output folder, and can take a long time.
+    items:
+      - id: winpmem
+        name: winpmem
+        type: tool
+        tool: ['winpmem*.exe', 'winpmem/winpmem*.exe']
+        args: '"{out}\memory.raw"'
+
+  - id: kape
+    name: KAPE triage (raw NTFS)
+    description: Runs KAPE KapeTriage for $MFT, $J, $LogFile and anything locked (KAPE must be in tools)
+    default: false
+    requires_admin: true
+    items:
+      - id: kape_triage
+        name: KAPE KapeTriage
+        type: tool
+        tool: ['KAPE/kape.exe', 'kape/kape.exe', 'kape.exe']
+        in_tool_dir: true
+        args: '--tsource C: --tdest "{out}" --target KapeTriage --tflush --gui false'

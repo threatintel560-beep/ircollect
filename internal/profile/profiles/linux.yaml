@@ -1,0 +1,363 @@
+id: linux
+name: Linux host
+description: Linux servers and appliances with a POSIX shell, run locally or over SSH.
+kind: host
+match: [linux]
+categories:
+
+  - id: system
+    name: System information
+    description: Kernel, distribution, uptime, disks, mounts, packages, modules
+    default: true
+    items:
+      - id: basics
+        name: Kernel, OS, uptime, time
+        type: command
+        cmd: 'uname -a; echo; cat /etc/os-release 2>/dev/null; echo; uptime; echo; date -u; date; echo; timedatectl 2>/dev/null; cat /etc/timezone 2>/dev/null; ls -l /etc/localtime 2>/dev/null'
+      - id: disks
+        name: Disks and mounts
+        type: command
+        cmd: 'df -h 2>/dev/null; echo; mount 2>/dev/null; echo; lsblk -f 2>/dev/null'
+      - id: packages
+        name: Installed packages
+        type: command
+        timeout: 600
+        cmd: 'if command -v dpkg-query >/dev/null; then dpkg-query -W -f="${Package}\t${Version}\t${Status}\n"; fi; if command -v rpm >/dev/null; then rpm -qa --qf "%{NAME}\t%{VERSION}-%{RELEASE}\t%{INSTALLTIME:date}\n"; fi; if command -v apk >/dev/null; then apk info -v; fi'
+      - id: modules
+        name: Kernel modules
+        type: command
+        cmd: 'lsmod 2>/dev/null || cat /proc/modules'
+      - id: dmesg
+        name: Kernel ring buffer
+        type: command
+        cmd: 'dmesg -T 2>/dev/null || dmesg'
+
+  - id: volatile
+    name: Running state
+    description: Processes, binaries and hashes (including deleted ones), connections, sessions
+    default: true
+    items:
+      - id: ps
+        name: Process tree
+        type: command
+        cmd: 'ps auxwwf 2>/dev/null || ps -ef'
+      - id: ps_detail
+        name: Process start times
+        type: command
+        cmd: 'ps -eo pid,ppid,user,lstart,etime,args 2>/dev/null'
+      - id: proc_exe
+        name: Process binaries, hashes, deleted executables
+        type: command
+        timeout: 900
+        cmd: 'for p in /proc/[0-9]*; do pid=${p#/proc/}; exe=$(readlink "$p/exe" 2>/dev/null) || continue; h=$(sha256sum "$p/exe" 2>/dev/null | cut -d" " -f1); cwd=$(readlink "$p/cwd" 2>/dev/null); cmd=$(tr "\0" " " < "$p/cmdline" 2>/dev/null); printf "%s\t%s\t%s\t%s\t%s\n" "$pid" "$h" "$exe" "$cwd" "$cmd"; done'
+        out: proc_exe.tsv
+      - id: proc_environ
+        name: Process environments (LD_PRELOAD hunting)
+        type: command
+        cmd: 'for p in /proc/[0-9]*; do e=$(tr "\0" "\n" < "$p/environ" 2>/dev/null | grep -E "^(LD_|PATH=|HISTFILE|PROMPT_COMMAND)"); [ -n "$e" ] && printf "== %s %s\n%s\n" "${p#/proc/}" "$(readlink $p/exe 2>/dev/null)" "$e"; done'
+      - id: sockets
+        name: Network connections with processes
+        type: command
+        cmd: 'ss -tanupe 2>/dev/null || netstat -tanupe 2>/dev/null || netstat -an'
+      - id: unix_sockets
+        name: Unix sockets
+        type: command
+        cmd: 'ss -xp 2>/dev/null'
+      - id: net_config
+        name: Interfaces, routes, neighbours, firewall
+        type: command
+        cmd: 'ip addr 2>/dev/null || ifconfig -a; echo; ip route 2>/dev/null || route -n; echo; ip neigh 2>/dev/null || arp -an; echo; iptables-save 2>/dev/null; echo; nft list ruleset 2>/dev/null'
+      - id: deleted_open
+        name: Open but deleted files
+        type: command
+        cmd: 'lsof -nP +L1 2>/dev/null'
+      - id: lsof
+        name: Open files
+        type: command
+        timeout: 600
+        cmd: 'lsof -nP 2>/dev/null'
+      - id: sessions
+        name: Logged-in users and login history
+        type: command
+        cmd: 'who -a 2>/dev/null; echo; w 2>/dev/null; echo; last -Faiwx 2>/dev/null || last; echo; lastb -Faiw 2>/dev/null | head -2000; echo; lastlog 2>/dev/null'
+
+  - id: logs
+    name: Logs
+    description: Everything under /var/log, plus the volatile journal
+    default: true
+    requires_admin: true
+    items:
+      - id: varlog
+        name: /var/log
+        type: files
+        recursive: true
+        max_size_mb: 1024
+        paths: ['/var/log']
+      - id: runjournal
+        name: /run/log/journal
+        type: files
+        recursive: true
+        paths: ['/run/log/journal']
+      - id: journal_text
+        name: Journal as text (last N days)
+        type: command
+        timeout: 1800
+        cmd: 'journalctl --no-pager --utc -o short-iso-precise --since "-{days} days" 2>/dev/null'
+        out: journal.txt
+
+  - id: user_activity
+    name: User activity
+    description: Shell histories, SSH keys and config, editor history
+    default: true
+    requires_admin: true
+    items:
+      - id: histories
+        name: Shell and tool histories
+        type: files
+        paths:
+          - '/root/.*history'
+          - '/home/*/.*history'
+          - '/root/.viminfo'
+          - '/home/*/.viminfo'
+          - '/root/.lesshst'
+          - '/home/*/.lesshst'
+          - '/root/.wget-hsts'
+          - '/home/*/.wget-hsts'
+      - id: ssh_user
+        name: User SSH keys and known hosts
+        type: files
+        paths: ['/root/.ssh/*', '/home/*/.ssh/*']
+      - id: ssh_server
+        name: SSH server configuration
+        type: files
+        recursive: true
+        paths: ['/etc/ssh/sshd_config', '/etc/ssh/sshd_config.d', '/etc/ssh/ssh_config']
+
+  - id: persistence
+    name: Persistence
+    description: cron, systemd, init scripts, shell profiles, ld.so.preload, PAM, udev, sudoers
+    default: true
+    items:
+      - id: cron
+        name: cron and at
+        type: files
+        recursive: true
+        paths: ['/etc/crontab', '/etc/cron.d', '/etc/cron.hourly', '/etc/cron.daily', '/etc/cron.weekly', '/etc/cron.monthly', '/var/spool/cron', '/var/spool/at', '/etc/anacrontab']
+      - id: systemd_units
+        name: systemd units (admin-installed)
+        type: files
+        recursive: true
+        paths: ['/etc/systemd/system', '/etc/systemd/user', '/run/systemd/system', '/root/.config/systemd', '/home/*/.config/systemd', '/usr/local/lib/systemd']
+      - id: systemd_state
+        name: systemd units and timers
+        type: command
+        cmd: 'systemctl list-unit-files --no-pager 2>/dev/null; echo; systemctl list-units --all --no-pager 2>/dev/null; echo; systemctl list-timers --all --no-pager 2>/dev/null'
+      - id: init
+        name: init scripts and rc.local
+        type: files
+        recursive: true
+        paths: ['/etc/rc.local', '/etc/rc.d/rc.local', '/etc/init.d']
+      - id: shell_profiles
+        name: Shell start-up files
+        type: files
+        recursive: true
+        paths: ['/etc/profile', '/etc/profile.d', '/etc/bash.bashrc', '/etc/bashrc', '/etc/environment', '/etc/zsh', '/root/.bashrc', '/root/.profile', '/root/.bash_profile', '/root/.zshrc', '/home/*/.bashrc', '/home/*/.profile', '/home/*/.bash_profile', '/home/*/.zshrc', '/etc/update-motd.d']
+      - id: preload
+        name: Dynamic linker configuration
+        type: files
+        recursive: true
+        paths: ['/etc/ld.so.preload', '/etc/ld.so.conf', '/etc/ld.so.conf.d']
+      - id: pam
+        name: PAM configuration and module hashes
+        type: files
+        recursive: true
+        paths: ['/etc/pam.d', '/etc/security']
+      - id: pam_modules
+        name: PAM module hashes
+        type: command
+        cmd: 'find /lib /lib64 /usr/lib /usr/lib64 -path "*security*" -name "*.so" -exec sha256sum {} + 2>/dev/null; find /lib /lib64 /usr/lib /usr/lib64 -path "*security*" -name "*.so" -exec ls -la --time-style=full-iso {} + 2>/dev/null'
+      - id: udev
+        name: udev rules and module loading
+        type: files
+        recursive: true
+        paths: ['/etc/udev/rules.d', '/etc/modules', '/etc/modules-load.d', '/etc/modprobe.d']
+      - id: sudo
+        name: sudoers
+        type: files
+        recursive: true
+        paths: ['/etc/sudoers', '/etc/sudoers.d']
+      - id: autostart
+        name: Desktop autostart
+        type: files
+        recursive: true
+        paths: ['/etc/xdg/autostart', '/home/*/.config/autostart']
+
+  - id: accounts
+    name: Accounts
+    description: passwd, group, shadow (password hashes), login.defs
+    default: true
+    requires_admin: true
+    items:
+      - id: account_files
+        name: Account databases
+        type: files
+        paths: ['/etc/passwd', '/etc/group', '/etc/shadow', '/etc/gshadow', '/etc/login.defs', '/etc/hosts', '/etc/hosts.allow', '/etc/hosts.deny', '/etc/resolv.conf', '/etc/nsswitch.conf']
+
+  - id: integrity
+    name: Binary integrity
+    description: Package verification, SUID files, recently changed system files, temp dirs
+    default: true
+    requires_admin: true
+    items:
+      - id: pkg_verify
+        name: Verify installed packages against their checksums
+        type: command
+        timeout: 3600
+        cmd: 'if command -v rpm >/dev/null; then rpm -Va 2>/dev/null; elif command -v debsums >/dev/null; then debsums -ac 2>&1; elif command -v dpkg >/dev/null; then dpkg --verify 2>/dev/null; fi'
+      - id: suid
+        name: SUID and SGID files
+        type: command
+        timeout: 1800
+        cmd: 'find / -xdev \( -perm -4000 -o -perm -2000 \) -type f -exec ls -la --time-style=full-iso {} + 2>/dev/null'
+      - id: recent_system
+        name: System files changed in the last N days
+        type: command
+        timeout: 1800
+        cmd: 'find /bin /sbin /usr/bin /usr/sbin /usr/lib /usr/lib64 /lib /lib64 /usr/local /opt /etc -xdev -type f -mtime -{days} -exec ls -la --time-style=full-iso {} + 2>/dev/null'
+      - id: tmp_listing
+        name: Temp and shared-memory directories
+        type: command
+        cmd: 'for d in /tmp /var/tmp /dev/shm /run/shm /var/run /run; do echo "== $d"; ls -laR --time-style=full-iso "$d" 2>/dev/null | head -20000; done; echo "== hashes"; find /tmp /var/tmp /dev/shm -xdev -type f -size -50M -exec sha256sum {} + 2>/dev/null'
+      - id: tmp_files
+        name: Small files from temp directories
+        type: files
+        recursive: true
+        max_size_mb: 20
+        paths: ['/tmp', '/var/tmp', '/dev/shm']
+
+  - id: web
+    name: Web servers
+    description: nginx/Apache/Tomcat config and hashes of web scripts (web shell hunting)
+    default: true
+    requires_admin: true
+    items:
+      - id: web_config
+        name: Web server configuration
+        type: files
+        recursive: true
+        paths: ['/etc/nginx', '/etc/apache2', '/etc/httpd', '/opt/tomcat/conf', '/usr/share/tomcat/conf']
+      - id: web_hashes
+        name: Web script hashes
+        type: command
+        timeout: 1800
+        cmd: 'find /var/www /srv /usr/share/nginx /opt/tomcat/webapps /usr/share/tomcat/webapps -xdev -type f \( -name "*.php*" -o -name "*.jsp*" -o -name "*.war" -o -name "*.jar" -o -name "*.cgi" -o -name "*.pl" -o -name "*.py" -o -name "*.sh" -o -name "*.aspx" \) -printf "%T+\t%s\t%p\n" -exec sha256sum {} \; 2>/dev/null'
+
+  - id: containers
+    name: Containers
+    description: Docker and Kubernetes node state
+    default: true
+    requires_tags: [docker]
+    items:
+      - id: docker
+        name: Containers, images, networks
+        type: command
+        cmd: 'docker ps -a --no-trunc; echo; docker images --no-trunc --digests; echo; docker network ls; echo; docker inspect $(docker ps -aq) 2>/dev/null'
+
+  - id: user_files
+    name: User-delivered files
+    description: Downloads, Desktop and temp folders listed with download origin (xdg attributes); risky, recent files copied
+    default: true
+    items:
+      - id: delivered
+        name: Inventory and copy risky recent files
+        type: userfiles
+        max_size_mb: 50
+
+  - id: browsers
+    name: Browser history and downloads
+    description: Chrome, Chromium, Edge, Brave and Firefox (including snap) history databases
+    default: true
+    requires_admin: true
+    items:
+      - id: chromium
+        name: Chromium-based browsers
+        type: files
+        paths:
+          - '/home/*/.config/google-chrome/*/History'
+          - '/home/*/.config/chromium/*/History'
+          - '/home/*/.config/microsoft-edge/*/History'
+          - '/home/*/.config/BraveSoftware/Brave-Browser/*/History'
+          - '/root/.config/google-chrome/*/History'
+          - '/root/.config/chromium/*/History'
+      - id: firefox
+        name: Firefox
+        type: files
+        paths:
+          - '/home/*/.mozilla/firefox/*/places.sqlite'
+          - '/home/*/.mozilla/firefox/*/places.sqlite-wal'
+          - '/home/*/snap/firefox/common/.mozilla/firefox/*/places.sqlite'
+          - '/root/.mozilla/firefox/*/places.sqlite'
+
+  - id: threat_scan
+    name: Threat scan (YARA + IOCs)
+    description: Scans temp, home, web and service folders with the kit's YARA rules and IOCs; copies matching files (neutralised)
+    default: false
+    warning: Reads many files; can take a long time on large servers.
+    items:
+      - id: yara_ioc
+        name: YARA and IOC scan
+        type: scan
+        max_size_mb: 64
+        min_score: 60
+
+  - id: thor_lite
+    name: THOR Lite (if licensed copy in tools)
+    description: Runs Nextron THOR Lite when you have placed it and its licence in tools/thor-lite
+    default: false
+    requires_admin: true
+    items:
+      - id: thor
+        name: THOR Lite
+        type: tool
+        in_tool_dir: true
+        timeout: 14400
+        tool: ['thor-lite/thor-lite-linux-64', 'thor-lite/thor-lite-linux', 'thor-lite/thor-linux-64']
+        args: '--nocsv --htmlfile {out}/thor.html --logfile {out}/thor.txt'
+
+  - id: timeline
+    name: Full file system timeline (slow)
+    description: Every file on local file systems with MAC times
+    default: false
+    items:
+      - id: find_timeline
+        name: File timeline
+        type: command
+        timeout: 14400
+        cmd: 'find / -xdev -printf "%T@|%A@|%C@|%s|%m|%u|%g|%i|%p\n" 2>/dev/null'
+        out: timeline.psv
+
+  - id: memory
+    name: Memory image
+    description: Full RAM capture with AVML (must be in the tools folder)
+    default: false
+    requires_admin: true
+    warning: Needs free space equal to installed RAM in the output folder.
+    items:
+      - id: avml
+        name: AVML
+        type: tool
+        tool: ['avml', 'avml/avml']
+        args: '{out}/memory.lime'
+
+  - id: uac
+    name: UAC triage
+    description: Runs Unix-like Artifacts Collector ir_triage profile (UAC must be in tools/uac)
+    default: false
+    requires_admin: true
+    items:
+      - id: uac_triage
+        name: UAC ir_triage
+        type: tool
+        tool: ['uac/uac', 'uac-*/uac']
+        in_tool_dir: true
+        args: '-p ir_triage {out}'

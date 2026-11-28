@@ -1,0 +1,7 @@
+{
+  "case": "ACME-2026-014",
+  "operator": "field-team",
+  "server": "https://10.0.5.20:8443",
+  "token": "replace-with-the-token-given-to-ircollect-serve",
+  "pin": "replace-with-the-pin-printed-by-ircollect-serve"
+}

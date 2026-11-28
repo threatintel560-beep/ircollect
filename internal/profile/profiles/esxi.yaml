@@ -1,0 +1,166 @@
+id: esxi
+name: VMware ESXi host
+description: Run locally on ESXi (output to a datastore) or with 'ircollect remote' over SSH. Never touches VM disks in /vmfs.
+kind: host
+match: [esxi]
+notes:
+  - ESXi 8 blocks unsigned binaries when execInstalledOnly is on; use 'ircollect remote' over SSH in that case.
+categories:
+
+  - id: system
+    name: Host identity and configuration
+    description: Version, hardware, boot, syslog, firewall, advanced settings
+    default: true
+    items:
+      - id: version
+        name: Version, hardware, uptime, time
+        type: command
+        cmd: 'vmware -vl; esxcli system version get; esxcli system hostname get; esxcli system uuid get; esxcli hardware platform get; esxcli system stats uptime get; esxcli system time get; date -u'
+      - id: boot
+        name: Boot device and bootbanks
+        type: command
+        cmd: 'esxcli system boot device get 2>/dev/null; ls -la /bootbank /altbootbank 2>/dev/null; cat /bootbank/boot.cfg 2>/dev/null'
+      - id: syslog
+        name: Syslog configuration
+        type: command
+        cmd: 'esxcli system syslog config get; esxcli system syslog config logger list 2>/dev/null'
+      - id: firewall
+        name: Firewall and services
+        type: command
+        cmd: 'esxcli network firewall get; esxcli network firewall ruleset list; esxcli network firewall ruleset allowedip list 2>/dev/null; chkconfig --list 2>/dev/null'
+      - id: advanced
+        name: Non-default advanced settings
+        type: command
+        cmd: 'esxcli system settings advanced list -d 2>/dev/null'
+      - id: network_cfg
+        name: Network configuration
+        type: command
+        cmd: 'esxcli network ip interface list; esxcli network ip interface ipv4 get; esxcli network ip route ipv4 list; esxcli network vswitch standard list; esxcli network ip dns server list'
+
+  - id: integrity
+    name: Software integrity
+    description: Installed VIBs, acceptance level, signature check, execInstalledOnly, secure boot
+    default: true
+    items:
+      - id: vibs
+        name: Installed VIBs
+        type: command
+        cmd: 'esxcli software vib list'
+      - id: acceptance
+        name: Acceptance level and enforcement
+        type: command
+        cmd: 'esxcli software acceptance get; esxcli system settings kernel list -o execinstalledonly 2>/dev/null; esxcli system settings encryption get 2>/dev/null; esxcli system secureboot policy get 2>/dev/null; /usr/lib/vmware/secureboot/bin/secureBoot.py -s 2>/dev/null'
+      - id: vib_signatures
+        name: VIB signature verification
+        type: command
+        timeout: 900
+        cmd: 'esxcli software vib signature verify 2>&1'
+      - id: recent_files
+        name: Files changed in the last N days (outside datastores)
+        type: command
+        timeout: 1800
+        cmd: 'find / -path /vmfs -prune -o -path /proc -prune -o -path /dev -prune -o -type f -mtime -{days} -print 2>/dev/null | while read f; do ls -la "$f" 2>/dev/null; done'
+      - id: tmp_listing
+        name: Temp directories
+        type: command
+        cmd: 'ls -laR /tmp /var/tmp /scratch/tmp 2>/dev/null'
+
+  - id: volatile
+    name: Running state
+    description: Processes, connections (including VMCI/vsock backdoors), VMs, sessions
+    default: true
+    items:
+      - id: ps
+        name: Processes
+        type: command
+        cmd: 'ps -Tcjstv 2>/dev/null || ps -c'
+      - id: connections
+        name: Network connections
+        type: command
+        cmd: 'esxcli network ip connection list'
+      - id: neighbours
+        name: ARP table
+        type: command
+        cmd: 'esxcli network ip neighbor list'
+      - id: lsof
+        name: Open files and sockets
+        type: command
+        cmd: 'lsof 2>/dev/null'
+      - id: vms
+        name: VMs and running VM processes
+        type: command
+        cmd: 'vim-cmd vmsvc/getallvms; esxcli vm process list; esxcli network vm list'
+
+  - id: accounts
+    name: Accounts and access
+    description: Local accounts, permissions, root SSH keys, SSH and shell settings
+    default: true
+    items:
+      - id: accounts
+        name: Accounts and permissions
+        type: command
+        cmd: 'esxcli system account list; esxcli system permission list; esxcli system settings advanced list -o /UserVars/ESXiShellTimeOut; esxcli system settings advanced list -o /UserVars/SuppressShellWarning; esxcli system settings advanced list -o /Config/HostAgent/plugins/hostsvc/esxAdminsGroup 2>/dev/null'
+      - id: account_files
+        name: passwd, shadow, SSH keys and config
+        type: files
+        paths: ['/etc/passwd', '/etc/shadow', '/etc/group', '/etc/ssh/sshd_config', '/etc/ssh/keys-*/authorized_keys', '/.ssh/*', '/etc/security/*']
+
+  - id: persistence
+    name: Persistence
+    description: local.sh, init scripts, crontabs, hostd/vpxa configuration
+    default: true
+    items:
+      - id: startup
+        name: Start-up scripts
+        type: files
+        recursive: true
+        paths: ['/etc/rc.local.d', '/etc/rc.local', '/etc/profile', '/etc/profile.local']
+      - id: init_listing
+        name: init.d listing and hashes
+        type: command
+        cmd: 'ls -la /etc/init.d; sha256sum /etc/init.d/* 2>/dev/null'
+      - id: cron
+        name: crontabs
+        type: files
+        paths: ['/var/spool/cron/crontabs/*']
+      - id: vmware_cfg
+        name: VMware service configuration
+        type: files
+        paths: ['/etc/vmware/config', '/etc/vmware/hostd/*.xml', '/etc/vmware/vpxa/vpxa.cfg', '/etc/vmware/rhttpproxy/endpoints.conf', '/etc/vmware/esx.conf']
+
+  - id: logs
+    name: Logs
+    description: hostd, vpxa, auth, shell, vmkernel, vobd, syslog and rotated copies
+    default: true
+    items:
+      - id: runlog
+        name: /var/run/log and /var/log
+        type: files
+        recursive: true
+        max_size_mb: 1024
+        paths: ['/var/run/log', '/var/log', '/scratch/log']
+
+  - id: threat_scan
+    name: Threat scan (IOCs, YARA if it runs)
+    description: Hash and filename indicators over temp, scratch and start-up locations; never touches VM datastores
+    default: false
+    items:
+      - id: yara_ioc
+        name: IOC scan
+        type: scan
+        max_size_mb: 64
+        min_score: 60
+        paths: ['/tmp', '/var/tmp', '/scratch', '/etc/rc.local.d', '/store', '/etc/vmware', '/bin', '/sbin', '/usr/lib/vmware']
+
+  - id: vm_support
+    name: vm-support bundle
+    description: VMware's full support bundle (large, slow)
+    default: false
+    warning: Can take a long time and needs several GB; write output to a datastore.
+    items:
+      - id: bundle
+        name: vm-support
+        type: command
+        timeout: 7200
+        cmd: 'vm-support -w "{out}"'
+        out: vm-support.txt
