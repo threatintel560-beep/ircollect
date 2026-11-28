@@ -216,8 +216,8 @@ make test
 ```
 
 Builds are static (`CGO_ENABLED=0`), so the Linux binary also runs on ESXi.
-Go 1.21 and later do not support Windows 7 or Server 2008 R2. For those hosts,
-build with Go 1.20.
+Current Go needs Windows 10 or Server 2016 or later. For older Windows,
+build a legacy binary with Go 1.20.
 
 ## Known limits of the GUI and the scanner
 
@@ -234,9 +234,9 @@ build with Go 1.20.
 * **Notices are capped.** At most 50 low-score matches are listed per rule;
   the rest are counted. On analysts' machines, rules such as "file named like
   a CVE ID" fire constantly.
-* **Some filename IOCs are skipped.** Signature-base filename patterns that
-  use look-ahead can't be compiled by Go's regex engine (about 15% of them);
-  they are counted as skipped.
+* **Some filename IOCs could be skipped.** Patterns that use regex features
+  Go doesn't support (such as look-ahead) are skipped and counted. In the
+  bundled signature-base set, all 3,849 load.
 * **Linux YARA-X needs glibc.** The YARA-X build for Linux is dynamically
   linked. On ESXi and minimal appliances the scan falls back to IOC checks
   only.

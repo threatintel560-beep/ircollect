@@ -92,6 +92,7 @@ for p in $PLATFORMS; do
   cp "$ROOT/ircollect.json.example" "$K/ircollect.json.example"
   cp "$ROOT/scripts/kit-README.txt" "$K/README.txt"
   cp "$ROOT/scripts/tools-README.txt" "$K/tools/README.txt"
+  cp "$ROOT/docs/USER-GUIDE.md" "$K/USER-GUIDE.md"
   cat > "$K/rules/SOURCES.txt" <<EOF
 YARA rules: YARA Forge core package $YARAFORGE_TAG (https://github.com/YARAHQ/yara-forge).
   Each rule keeps the licence of its source repository; see the rule metadata.

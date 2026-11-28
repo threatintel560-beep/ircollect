@@ -12,6 +12,8 @@ Start
   ESXi /    Copy the Linux build to a datastore and run ./ircollect, or use
   network   "ircollect remote" from a jump host.
 
+Full instructions: USER-GUIDE.md in this folder.
+
 In the browser you go through six steps:
   1 Case details     case ID, your name, case server address, token and pin
   2 This machine     how it was identified; restart as administrator
