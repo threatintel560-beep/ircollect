@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ircollect/internal/fingerprint"
+	"ircollect/internal/ntfsraw"
 )
 
 // FileRef is a file found by a Runner.
@@ -38,9 +39,39 @@ type Runner interface {
 
 // LocalRunner runs on the machine the collector was launched on.
 type LocalRunner struct {
-	NoShadow bool
-	Log      func(string, ...any)
-	shadows  *shadowSet
+	NoShadow  bool
+	NoRawNTFS bool
+	Log       func(string, ...any)
+	shadows   *shadowSet
+	volumes   map[string]*ntfsraw.Volume
+}
+
+// rawReader marks a file read straight from the NTFS volume.
+type rawReader struct{ io.Reader }
+
+func (rawReader) Close() error { return nil }
+
+// openRaw reads a locked file from the raw NTFS volume (Windows, admin).
+func (l *LocalRunner) openRaw(path string) (io.ReadCloser, error) {
+	dev, rel, err := ntfsraw.DeviceFor(path)
+	if err != nil {
+		return nil, err
+	}
+	if l.volumes == nil {
+		l.volumes = map[string]*ntfsraw.Volume{}
+	}
+	v := l.volumes[dev]
+	if v == nil {
+		if v, err = ntfsraw.Open(dev); err != nil {
+			return nil, err
+		}
+		l.volumes[dev] = v
+	}
+	st, err := v.OpenFile(rel)
+	if err != nil {
+		return nil, err
+	}
+	return rawReader{st.Reader()}, nil
 }
 
 func (l *LocalRunner) Local() bool { return true }
@@ -177,7 +208,20 @@ func (l *LocalRunner) Open(ctx context.Context, path string) (io.ReadCloser, boo
 	if err == nil {
 		return f, false, nil
 	}
-	if l.NoShadow || !isLockedErr(err) {
+	if !isLockedErr(err) {
+		return nil, false, err
+	}
+	// Locked: read it from the raw volume first (no system change), then
+	// fall back to a shadow copy.
+	if !l.NoRawNTFS {
+		if rc, rerr := l.openRaw(path); rerr == nil {
+			if l.Log != nil {
+				l.Log("read locked file from raw NTFS: %s", path)
+			}
+			return rc, false, nil
+		}
+	}
+	if l.NoShadow {
 		return nil, false, err
 	}
 	if l.shadows == nil {
@@ -195,6 +239,9 @@ func (l *LocalRunner) Open(ctx context.Context, path string) (io.ReadCloser, boo
 }
 
 func (l *LocalRunner) Close() error {
+	for _, v := range l.volumes {
+		v.Close()
+	}
 	if l.shadows != nil {
 		l.shadows.cleanup()
 	}

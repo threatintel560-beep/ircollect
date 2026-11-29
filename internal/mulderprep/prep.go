@@ -63,6 +63,11 @@ type SourceEntry struct {
 	Packages     []PackageRef          `json:"packages,omitempty"`
 	Acquisitions []AcqRef              `json:"acquisitions,omitempty"`
 	Findings     *model.FindingSummary `json:"findings,omitempty"`
+	Clock        []model.ClockCheck    `json:"clock,omitempty"`
+	// ClockOffsetSeconds: add to this source's own timestamps to get
+	// reference time. ClockBasis explains how it was derived.
+	ClockOffsetSeconds float64 `json:"clock_offset_seconds"`
+	ClockBasis         string  `json:"clock_basis,omitempty"`
 }
 
 // PackageRef is a verified package.
@@ -155,9 +160,14 @@ func Run(o Options) (*Index, error) {
 			return nil, fmt.Errorf("%s: %w", filepath.Base(a), err)
 		}
 	}
+	corrections := map[string]any{}
 	for _, s := range e.sources {
+		s.ClockOffsetSeconds, s.ClockBasis = EffectiveOffset(s.Clock)
 		e.idx.Sources = append(e.idx.Sources, s)
+		corrections[s.SourceID] = map[string]any{"folder": s.Folder, "offset_seconds": s.ClockOffsetSeconds, "basis": s.ClockBasis}
 	}
+	cb, _ := json.MarshalIndent(corrections, "", "  ")
+	os.WriteFile(filepath.Join(o.Out, "clock-corrections.json"), cb, 0o600)
 	sort.Slice(e.idx.Sources, func(i, j int) bool { return e.idx.Sources[i].Folder < e.idx.Sources[j].Folder })
 	b, _ := json.MarshalIndent(e.idx, "", "  ")
 	if err := os.WriteFile(filepath.Join(o.Out, "ircollect-index.json"), b, 0o600); err != nil {
@@ -364,6 +374,7 @@ func (e *exporter) exportPackage(zipPath string) error {
 		return fmt.Errorf("manifest unreadable: %v", err)
 	}
 	src := e.source(m.Source, m.Case)
+	src.Clock = append(src.Clock, m.Clock...)
 	pkgSum, _, _ := collect.HashFile(zipPath)
 	src.Packages = append(src.Packages, PackageRef{Name: filepath.Base(zipPath), SHA256: pkgSum, Mode: m.Mode, Collected: m.Started, Operator: m.Operator})
 	if m.Findings != nil {
@@ -458,6 +469,7 @@ func (e *exporter) exportAcquisition(dir string) error {
 		return fmt.Errorf("acquisition.json unreadable: %v", err)
 	}
 	src := e.source(rec.Source, rec.Case)
+	src.Clock = append(src.Clock, rec.Clock...)
 	e.o.Progress("adding acquisition " + filepath.Base(dir))
 	metaRel := e.place(src.Folder + "/ircollect/acquisitions/" + filepath.Base(dir) + "/acquisition.json")
 	if err := e.copyFile(filepath.Join(dir, "acquisition.json"), metaRel, true); err != nil {
@@ -525,4 +537,36 @@ func (e *exporter) copyFile(src, rel string, forceCopy bool) error {
 		err = cerr
 	}
 	return err
+}
+
+// EffectiveOffset turns a source's clock checks into one correction (seconds
+// to add to the source's timestamps). An NTP check is preferred, then an
+// operator-entered trusted time, then the case server's clock. For devices
+// collected over SSH, the device-vs-collector offset is added to the
+// collector's own correction.
+func EffectiveOffset(checks []model.ClockCheck) (float64, string) {
+	pick := func(method string) *model.ClockCheck {
+		for i := len(checks) - 1; i >= 0; i-- {
+			if checks[i].Method == method {
+				return &checks[i]
+			}
+		}
+		return nil
+	}
+	var ref *model.ClockCheck
+	for _, m := range []string{"ntp", "manual", "case-server"} {
+		if ref = pick(m); ref != nil {
+			break
+		}
+	}
+	dev := pick("device")
+	switch {
+	case dev != nil && ref != nil:
+		return dev.OffsetSeconds + ref.OffsetSeconds, fmt.Sprintf("device vs collector %+.3f s, collector vs %s (%s) %+.3f s", dev.OffsetSeconds, ref.Method, ref.Reference, ref.OffsetSeconds)
+	case dev != nil:
+		return dev.OffsetSeconds, fmt.Sprintf("device vs collector %+.3f s (collector clock not checked against a reference)", dev.OffsetSeconds)
+	case ref != nil:
+		return ref.OffsetSeconds, fmt.Sprintf("vs %s (%s)", ref.Method, ref.Reference)
+	}
+	return 0, "not measured"
 }

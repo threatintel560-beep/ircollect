@@ -1,0 +1,137 @@
+id: "aruba-aoscx"
+name: "HPE Aruba Networking AOS-CX"
+description: "Campus and data-centre switches. Read-only show commands."
+kind: "network"
+match: ["aruba-aoscx"]
+session: "interactive"
+setup: ["no page"]
+notes:
+  - "Use an administrators-group account so show running-config includes everything."
+  - "Pull the full event history from the syslog server or Aruba Central as well."
+categories:
+
+  - id: identity
+    name: "Identity and image"
+    description: "Version, system, images, boot history, core dumps"
+    default: true
+    items:
+      - id: show_version
+        name: "show version"
+        type: command
+        cmd: "show version"
+      - id: show_system
+        name: "show system"
+        type: command
+        cmd: "show system"
+      - id: show_images
+        name: "show images"
+        type: command
+        cmd: "show images"
+      - id: show_boot_history_all
+        name: "show boot-history all"
+        type: command
+        cmd: "show boot-history all"
+      - id: show_core_dump_all
+        name: "show core-dump all"
+        type: command
+        cmd: "show core-dump all"
+      - id: show_clock
+        name: "show clock"
+        type: command
+        cmd: "show clock"
+
+  - id: config
+    name: "Configuration"
+    description: "Running and startup configuration, checkpoints"
+    default: true
+    items:
+      - id: show_running_config
+        name: "show running-config"
+        type: command
+        cmd: "show running-config"
+      - id: show_startup_config
+        name: "show startup-config"
+        type: command
+        cmd: "show startup-config"
+      - id: show_checkpoint
+        name: "show checkpoint"
+        type: command
+        cmd: "show checkpoint"
+
+  - id: logs
+    name: "Logs and accounting"
+    description: "Event log and AAA accounting"
+    default: true
+    items:
+      - id: show_events_n_10000
+        name: "show events -n 10000"
+        type: command
+        cmd: "show events -n 10000"
+      - id: show_logging_r
+        name: "show logging -r"
+        type: command
+        cmd: "show logging -r"
+      - id: show_accounting_log_all
+        name: "show accounting log all"
+        type: command
+        cmd: "show accounting log all"
+
+  - id: access
+    name: "Users and management access"
+    description: "Accounts, sessions, SSH, REST API, ACLs"
+    default: true
+    items:
+      - id: show_user_list
+        name: "show user-list"
+        type: command
+        cmd: "show user-list"
+      - id: show_user_information
+        name: "show user information"
+        type: command
+        cmd: "show user information"
+      - id: show_ssh_server_all_vrfs
+        name: "show ssh server all-vrfs"
+        type: command
+        cmd: "show ssh server all-vrfs"
+      - id: show_https_server
+        name: "show https-server"
+        type: command
+        cmd: "show https-server"
+      - id: show_access_list
+        name: "show access-list"
+        type: command
+        cmd: "show access-list"
+      - id: show_aaa_authentication
+        name: "show aaa authentication"
+        type: command
+        cmd: "show aaa authentication"
+
+  - id: runtime
+    name: "Runtime state"
+    description: "Interfaces, routes, neighbours, MAC table"
+    default: true
+    items:
+      - id: show_ip_interface_brief
+        name: "show ip interface brief"
+        type: command
+        cmd: "show ip interface brief"
+      - id: show_ip_route_all_vrfs
+        name: "show ip route all-vrfs"
+        type: command
+        cmd: "show ip route all-vrfs"
+      - id: show_arp_all_vrfs
+        name: "show arp all-vrfs"
+        type: command
+        cmd: "show arp all-vrfs"
+      - id: show_lldp_neighbor_info_detail
+        name: "show lldp neighbor-info detail"
+        type: command
+        cmd: "show lldp neighbor-info detail"
+      - id: show_mac_address_table
+        name: "show mac-address-table"
+        type: command
+        cmd: "show mac-address-table"
+      - id: show_system_resource_utilization
+        name: "show system resource-utilization"
+        type: command
+        cmd: "show system resource-utilization"

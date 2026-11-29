@@ -11,13 +11,15 @@ import (
 	"time"
 
 	"ircollect/internal/acquire"
+	"ircollect/internal/clock"
 	"ircollect/internal/fingerprint"
 	"ircollect/internal/model"
+	"ircollect/internal/transport"
 )
 
 const acquireUsage = `Usage:
   ircollect acquire list                         disks, memory tool and capture interfaces
-  ircollect acquire disk --device D [--split-gb N] [--verify]
+  ircollect acquire disk --device D [--format raw|e01] [--split-gb N] [--verify]
   ircollect acquire memory
   ircollect acquire pcap [--iface I] [--duration 10m] [--max-mb 2048]
 Output goes to a separate folder next to the packages, with acquisition.json.
@@ -35,6 +37,7 @@ func runAcquire(args []string) error {
 	device := fs.String("device", "", "disk to image (see 'ircollect acquire list')")
 	splitGB := fs.Int64("split-gb", 0, "split the image into parts of this many GB (e.g. 4 for FAT32 drives); 0 = one .dd file")
 	verify := fs.Bool("verify", false, "re-read the written image and compare hashes")
+	format := fs.String("format", "raw", "disk image format: raw (.dd / .001) or e01 (EnCase/libewf, compressed, segments of --split-gb, default 2 GB)")
 	iface := fs.String("iface", "", "capture interface (default: all/any or the default route)")
 	dur := fs.Duration("duration", 10*time.Minute, "capture duration")
 	maxMB := fs.Int64("max-mb", 2048, "stop the capture at this size")
@@ -84,6 +87,13 @@ func runAcquire(args []string) error {
 	}
 	s := &acquire.Session{Source: fp, Case: c.cfg.Case, Operator: c.cfg.Operator, OutRoot: c.cfg.Out, ToolsDir: c.cfg.Tools,
 		Progress: func(m string) { fmt.Println("  " + m) }}
+	if c.cfg.Server != "" {
+		if off, rtt, err := transport.PingClock(c.pushOpts()); err == nil {
+			s.Clock = append(s.Clock, clock.Check("case-server", c.cfg.Server, off, rtt))
+		}
+	}
+	s.Clock = append(s.Clock, c.clockChecks()...)
+	printClock(s.Clock)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	sig := make(chan os.Signal, 1)
@@ -107,7 +117,8 @@ func runAcquire(args []string) error {
 			}
 		}
 		fmt.Printf("  Imaging %s (%s) to %s\n", *device, humanSize(size), c.cfg.Out)
-		res, err = s.ImageDisk(ctx, acquire.DiskOptions{Device: *device, Size: size, SplitBytes: *splitGB << 30, Verify: *verify})
+		res, err = s.ImageDisk(ctx, acquire.DiskOptions{Device: *device, Size: size, SplitBytes: *splitGB << 30, Verify: *verify,
+			Format: strings.ToLower(*format), Compress: true})
 	case "memory":
 		res, err = s.CaptureMemory(ctx)
 	case "pcap":

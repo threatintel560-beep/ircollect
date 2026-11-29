@@ -64,6 +64,7 @@ categories:
         type: files
         recursive: true
         max_size_mb: 512
+        incremental: true
         paths: ['/private/var/log', '/Library/Logs']
 
   - id: persistence

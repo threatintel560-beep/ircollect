@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"ircollect/internal/mulderprep"
+	"ircollect/internal/seal"
 )
 
 func runMulderPrep(args []string) error {
@@ -20,6 +21,7 @@ func runMulderPrep(args []string) error {
 	questions := fs.String("questions", "", "file with investigation questions, one per line")
 	caseID := fs.String("case", "", "Mulder case ID (default: the ircollect case of the first package)")
 	model := fs.String("model", "openai/glm-5.3", "model for the generated run commands (LiteLLM name)")
+	ids := identityFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -41,7 +43,35 @@ func runMulderPrep(args []string) error {
 	if err != nil {
 		return err
 	}
-	idx, err := mulderprep.Run(mulderprep.Options{Inputs: fs.Args(), Out: *out, Decode: *decode, Copy: *copyAcq, Force: *force,
+	inputs := fs.Args()
+	sealed := findSealed(inputs)
+	if len(sealed) > 0 {
+		if *ids == "" {
+			return fmt.Errorf("%d sealed package(s) found: pass --identity with the lab identity file", len(sealed))
+		}
+		idents, err := seal.LoadIdentities(splitList(*ids))
+		if err != nil {
+			return err
+		}
+		tmp, err := os.MkdirTemp("", "ircollect-opened-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(tmp)
+		for _, p := range sealed {
+			dst := filepath.Join(tmp, strings.TrimSuffix(filepath.Base(p), seal.Suffix))
+			sum, err := seal.OpenFile(p, dst, idents)
+			if err != nil {
+				return err
+			}
+			if m, _ := seal.ReadMeta(p); m != nil && m.PlainSHA256 != "" && m.PlainSHA256 != sum {
+				return fmt.Errorf("%s: decrypted hash does not match the sealed record", p)
+			}
+			fmt.Printf("  opened %s\n", filepath.Base(p))
+		}
+		inputs = append(inputs, tmp)
+	}
+	idx, err := mulderprep.Run(mulderprep.Options{Inputs: inputs, Out: *out, Decode: *decode, Copy: *copyAcq, Force: *force,
 		Briefing: bText, Questions: qText, Progress: func(m string) { fmt.Println("  " + m) }})
 	if err != nil {
 		return err
@@ -138,4 +168,17 @@ Notes
   isolated analysis environment.
 `, caseID, dir, bare)
 	return os.WriteFile(filepath.Join(dir, "RUN-MULDER.txt"), []byte(sheet), 0o600)
+}
+
+func findSealed(inputs []string) []string {
+	var out []string
+	for _, in := range inputs {
+		filepath.WalkDir(in, func(p string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && strings.HasSuffix(p, ".zip"+seal.Suffix) {
+				out = append(out, p)
+			}
+			return nil
+		})
+	}
+	return out
 }

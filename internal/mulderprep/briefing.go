@@ -113,17 +113,31 @@ func (e *exporter) briefing() string {
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("## Known Facts\n\n### Systems\n\n| Folder | Hostname | Platform | Roles | Addresses | Time zone | Collected (UTC) |\n|---|---|---|---|---|---|---|\n")
+	b.WriteString("## Known Facts\n\n### Systems\n\n| Folder | Hostname | Platform | Roles | Addresses | Time zone | Clock offset | Collected (UTC) |\n|---|---|---|---|---|---|---|---|\n")
 	for _, s := range e.idx.Sources {
 		fp := s.Fingerprint
 		var collected []string
 		for _, p := range s.Packages {
 			collected = append(collected, p.Collected.Format(time.RFC3339))
 		}
-		fmt.Fprintf(&b, "| `%s` | %s | %s %s %s | %s | %s | %s | %s |\n", s.Folder, firstNonEmpty(fp.FQDN, fp.Hostname), fp.Platform, fp.OS, fp.OSVersion,
-			strings.Join(fp.Tags, ", "), strings.Join(fp.IPs, ", "), fp.Timezone, strings.Join(collected, ", "))
+		off := "not measured"
+		if s.ClockBasis != "not measured" {
+			off = fmt.Sprintf("%+.1f s", s.ClockOffsetSeconds)
+		}
+		fmt.Fprintf(&b, "| `%s` | %s | %s %s %s | %s | %s | %s | %s | %s |\n", s.Folder, firstNonEmpty(fp.FQDN, fp.Hostname), fp.Platform, fp.OS, fp.OSVersion,
+			strings.Join(fp.Tags, ", "), strings.Join(fp.IPs, ", "), fp.Timezone, off, strings.Join(collected, ", "))
 	}
 	b.WriteString("\n")
+	var skewed []string
+	for _, s := range e.idx.Sources {
+		if s.ClockOffsetSeconds >= 60 || s.ClockOffsetSeconds <= -60 {
+			skewed = append(skewed, fmt.Sprintf("- `%s`: clock off by %+.0f s (%s). **Add %+.0f seconds** to this system's timestamps before correlating with other systems.", s.Folder, s.ClockOffsetSeconds, s.ClockBasis, s.ClockOffsetSeconds))
+		}
+	}
+	if len(skewed) > 0 {
+		b.WriteString("### Clock corrections\n\nThese systems' clocks were wrong when collected. Their evidence is unchanged; apply the correction when building a timeline (also in `clock-corrections.json`):\n\n")
+		b.WriteString(strings.Join(skewed, "\n") + "\n\n")
+	}
 	for _, s := range e.idx.Sources {
 		facts := e.facts[s.SourceID]
 		if len(facts) == 0 && len(s.Acquisitions) == 0 {

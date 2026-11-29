@@ -173,9 +173,17 @@ function render() {
   const m = document.getElementById("main");
   const keepScroll = window.scrollY;
   const active = document.activeElement && document.activeElement.id;
-  if (active && ["f-case", "f-operator", "f-server", "f-token", "f-pin", "f-days", "u-search", "s-roots"].includes(active) && m.dataset.step === step) return; // don't clobber typing
+  if (active && ["f-case", "f-operator", "f-server", "f-token", "f-pin", "f-days", "u-search", "s-roots", "clk-ntp-host", "clk-manual"].includes(active) && m.dataset.step === step) return; // don't clobber typing
+  // Keep what the operator set in form fields when the step re-renders.
+  const kept = {};
+  if (m.dataset.step === step) m.querySelectorAll("#a-split, #a-verify, #a-format, #a-iface, #a-max, #a-min").forEach(el => { kept[el.id] = el.type === "checkbox" ? el.checked : el.value; });
   m.dataset.step = step;
   m.innerHTML = ({ case: vCase, machine: vMachine, choose: vChoose, files: vFiles, scan: vScan, capture: vCapture, run: vRun })[step]();
+  for (const [id, v] of Object.entries(kept)) {
+    const el = document.getElementById(id);
+    if (!el || el.disabled) continue;
+    if (el.type === "checkbox") el.checked = v; else if (el.type !== "file") el.value = v;
+  }
   window.scrollTo(0, keepScroll);
   if (step === "run") { const lg = document.getElementById("log"); if (lg) lg.scrollTop = lg.scrollHeight; }
 }
@@ -214,10 +222,27 @@ function vMachine() {
        ${S.can_elevate ? `<div class="row"><button class="btn primary" id="elevate" type="button">Restart as administrator</button><span class="muted">Your settings are carried over. You will be asked to approve.</span></div>` : ""}`;
   const rows = [["Source ID", f.source_id], ["Hostname", f.fqdn || f.hostname], ["Platform", `${f.platform} · ${f.os || ""} ${f.os_version || ""}`], ["Hardware", `${f.vendor || ""} ${f.model || ""}`],
     ["Serial", f.serial], ["Hardware UUID", f.hardware_uuid], ["Domain", f.domain], ["Addresses", (f.ips || []).join(", ")], ["Detected roles", (f.tags || []).join(", ")], ["Time zone", f.timezone]];
+  const clk = S.clock || [];
+  const warn = clk.filter(c => c.warning);
+  const clockCard = `<div class="card"><h2>Clock</h2>
+    ${warn.length ? `<div class="msg bad"><b>Clock warning.</b> ${esc(warn[warn.length - 1].warning)}. Evidence timestamps are kept as they are; the offset is saved in the package and applied during analysis.</div>` : ""}
+    ${clk.length ? `<table><thead><tr><th>Checked against</th><th>Offset</th><th>When (UTC)</th></tr></thead><tbody>${clk.map(c => `<tr><td>${esc(c.method)} <span class="muted">${esc(c.reference)}</span></td><td class="num">${(c.offset_seconds >= 0 ? "+" : "") + Number(c.offset_seconds).toFixed(3)} s</td><td class="num">${esc(when(c.measured_at))}</td></tr>`).join("")}</tbody></table>`
+      : `<p class="muted">Not checked yet. A wrong clock shifts every timestamp from this machine; check it before collecting.</p>`}
+    <div class="row">
+      <button class="btn" id="clk-server" type="button" ${S.config.server ? "" : "disabled"}>Check against case server</button>
+      <input type="text" id="clk-ntp-host" placeholder="NTP server, e.g. dc01.corp.local" style="max-width:240px">
+      <button class="btn" id="clk-ntp" type="button">Check against NTP</button>
+    </div>
+    <div class="row">
+      <label class="f" style="max-width:260px">Correct time now, from a trusted clock<input type="datetime-local" step="1" id="clk-manual"></label>
+      <button class="btn" id="clk-manual-save" type="button" style="align-self:end">Record</button>
+    </div>
+  </div>`;
   return `<h1>This machine</h1>
   <p class="lede">Every file in the package is tagged with this source ID. It is built from hardware identifiers, so it stays the same if the IP address or hostname changes.</p>
   ${admin}${note("machine")}
-  <div class="card"><dl class="kv">${rows.filter(r => r[1] && String(r[1]).trim()).map(r => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join("")}</dl></div>`;
+  <div class="card"><dl class="kv">${rows.filter(r => r[1] && String(r[1]).trim()).map(r => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join("")}</dl></div>
+  ${clockCard}`;
 }
 
 /* ---------- step 3 ---------- */
@@ -358,7 +383,8 @@ function vCapture() {
         <td>${d.system ? `<span class="chip warning">system disk</span> ` : ""}${d.removable ? `<span class="chip">removable</span> ` : ""}<span class="muted">${esc(d.note || "")}</span></td></tr>`).join("")}
     </tbody></table></div>` : `<p class="muted">No disks listed${S.fingerprint.is_admin ? "" : " (administrator rights may be needed)"}.</p>`}
     <div class="row">
-      <label class="f" style="max-width:200px">Split into parts of (GB, 0 = one file)<input type="number" id="a-split" min="0" max="1024" value="0"></label>
+      <label class="f" style="max-width:220px">Format<select id="a-format"><option value="e01">E01 (compressed, EnCase / FTK / Autopsy)</option><option value="raw">Raw (.dd)</option></select></label>
+      <label class="f" style="max-width:200px">Split into parts of (GB, 0 = one file; E01 default 2)<input type="number" id="a-split" min="0" max="1024" value="0"></label>
       <label class="row" style="font-size:13px;align-self:end"><input type="checkbox" id="a-verify" checked> Re-read and verify after writing</label>
       <button class="btn primary" id="a-disk" type="button" style="align-self:end" ${busy || !disks.length ? "disabled" : ""}>Image selected disk</button>
       <button class="btn" id="a-refresh" type="button" style="align-self:end">Refresh list</button>
@@ -416,7 +442,9 @@ function vRun() {
       </div>
     </div>`;
   }
+  const cw = (S.clock || []).filter(c => c.warning);
   return `<h1>Collect and send</h1>
+  ${cw.length ? `<div class="msg bad"><b>Clock warning:</b> ${esc(cw[cw.length - 1].warning)}. The offset is saved with the package.</div>` : ""}
   <p class="lede">Check the summary, then collect. Nothing is sent anywhere until you press "Send to case server" afterwards.</p>
   <div class="card">${sum}
     <div class="row">${running ? `<button class="btn danger" id="cancel" type="button">Stop and package what was collected</button>` : `<button class="btn primary" id="collect" type="button" ${S.job.running ? "disabled" : ""}>${r ? "Collect again" : "Start collection"}</button>`}
@@ -457,11 +485,14 @@ document.addEventListener("click", async (ev) => {
       }
       case "estimate": await api("/api/estimate", {}); return refresh();
       case "a-refresh": await api("/api/acquire/refresh", {}); return refresh();
+      case "clk-server": await api("/api/clock", { method: "server" }); return refresh();
+      case "clk-ntp": await api("/api/clock", { method: "ntp", ntp: document.getElementById("clk-ntp-host").value }); return refresh();
+      case "clk-manual-save": await api("/api/clock", { method: "manual", trusted_time: document.getElementById("clk-manual").value }); return refresh();
       case "a-disk": {
         const dev = (document.querySelector("input[name=disk]:checked") || {}).value;
         if (!dev) return;
         if (!confirm("Image " + dev + "? Make sure the output folder is on a different, large enough drive.")) return;
-        await api("/api/acquire/disk", { device: dev, split_gb: +document.getElementById("a-split").value, verify: document.getElementById("a-verify").checked }); return refresh();
+        await api("/api/acquire/disk", { device: dev, split_gb: +document.getElementById("a-split").value, format: document.getElementById("a-format").value, verify: document.getElementById("a-verify").checked }); return refresh();
       }
       case "a-mem": await api("/api/acquire/memory", {}); return refresh();
       case "a-pcap": await api("/api/acquire/pcap", { iface: document.getElementById("a-iface").value, minutes: +document.getElementById("a-min").value, max_mb: +document.getElementById("a-max").value }); return refresh();

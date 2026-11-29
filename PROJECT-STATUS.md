@@ -1,6 +1,6 @@
 # ircollect: Project Status
 
-**Stage: collector+mulder** · version **0.3.0-collector+mulder** · branch `collector-mulder` · tag `v0.3.0-collector-mulder`
+**Stage: collector+mulder** · version **0.4.0-collector+mulder** · branch `collector-mulder` · tags `v0.3.0-collector-mulder`, `v0.4.0-collector-mulder`
 
 Earlier stage (collector only) is preserved as tag `v0.2.0-docs` and in the
 backup zip `~/Backups/ircollect/ircollect-v0.2.0-snapshot-2026-11-28.zip`
@@ -8,7 +8,26 @@ backup zip `~/Backups/ircollect/ircollect-v0.2.0-snapshot-2026-11-28.zip`
 
 ---
 
-## What changed in the collector+mulder stage
+## What 0.4.0 added (field upgrades)
+
+| Feature | Status |
+|---|---|
+| **Clock trust**: offset vs case server, NTP (SNTP), operator-entered trusted time, device `date -u` over SSH; warning at ≥ 2 min in CLI and GUI; recorded in manifests/acquisitions; `mulder-prep` writes `clock-corrections.json`; Mulder extension reports offsets | Done; tested with a fake NTP server, real NTP, the GUI (manual time 10 min off), and a fake device clock |
+| **Encrypted packages** (age): `keygen`, `encrypt_to`/`--encrypt-to`, `decrypt`, `verify --identity`, `mulder-prep --identity`; server accepts `.zip.age` | Done; end-to-end tested (fleet run → sealed upload → verify with and without the key, wrong key rejected) |
+| **Per-host tokens**: HMAC tokens bound to source ID, expiry, `revoke`, `--require-host-tokens` | Done; tested (case token refused, cross-source token refused, revoked token refused, re-enrol refused) |
+| **Fleet mode**: `serve --plan --expect`, `collect --fleet`, check-ins, `/dashboard`, `ircollect fleet`, `/api/last` | Done; tested locally (one host + one expected-but-missing) |
+| **Incremental**: `--since last|duration|time`, `incremental` items, `{since_iso}`/`{since_epoch}`/`{start_iso}`; filtered evtx export and journal | Done; unit-tested; evtx filter not run on Windows |
+| **Legacy Windows**: Go 1.20.14 build (`go.legacy.mod`, `-tags legacy`), PS2/WMI fingerprint + wmic fallback, `windows-legacy`/`ps-legacy`/`ps2` tags with alternative items, `wmic` disk listing, text menu by default | Done; full test suite passes under Go 1.20; **not run on real Windows 7/2008 R2** |
+| **Raw NTFS** (`internal/ntfsraw`, go-ntfs): `ntfs` item type, `windows/ntfs_metadata`, locked files before VSS, MFT-based user-file listing | Done; tested on an NTFS image; not run on live Windows |
+| **E01 writer/reader** (`internal/ewf`): segments, zlib chunks, MD5/SHA-1 inside, verify, truncation-safe; `acquire disk --format e01`, GUI selector | Done; verified with libewf `ewfverify`, `ewfinfo`, byte-identical `ewfexport` |
+| **EDR allowlist** per kit (md + csv) and **code signing** (osslsigncode / codesign / notarytool) in `build-kit.sh`; `KAPE_DIR` packaging | Done; signing tested with a throwaway certificate; no real certificate yet |
+| **Remote file timestamps** (`find -printf` / `stat` / `date -r`) and device clock | Done; tested on Alpine (BusyBox) and Debian containers |
+| **New platforms**: Arista EOS, Aruba AOS-CX, NetScaler, MikroTik (profiles + probes); Kubernetes (kubectl); Okta (native `http` item type) | Kubernetes tested on k3s; Okta on a simulated API; network profiles **from documentation only** |
+| YARA-X portability | Linux `yr` confirmed static-pie (runs offline on Alpine and CentOS 6); earlier "needs glibc" claim corrected |
+
+---
+
+## What changed in the collector+mulder stage (0.3.0)
 
 | Feature | Status |
 |---|---|
@@ -122,7 +141,11 @@ vCenter and real network devices haven't been run yet.
 | Case server, push, ledger, tamper detection | **Yes** |
 | Cisco IOS XE (simulated device) | **Yes**, automated |
 | SSH file collection (simulated Linux/ESXi appliance) | **Yes**, automated |
-| Windows (any version) | **No.** Builds only. |
+| Windows (any version, incl. legacy build) | **No.** Builds only (both toolchains); the PS2/WMI parsing is unit-tested. |
+| E01 images | **Yes**, against libewf (ewfverify / ewfinfo / ewfexport) |
+| Kubernetes | **Yes**, k3s in Docker |
+| Okta | Simulated API only |
+| Arista, Aruba CX, NetScaler, MikroTik | **No.** Commands from vendor documentation; detection unit-tested on sample output. |
 | Real ESXi, vCenter | **No** |
 | Real Cisco, Juniper, Fortinet, Palo Alto, F5 | **No.** Commands come from vendor documentation. |
 | AWS, Azure, GCP, M365 against real tenants | **No** |
@@ -176,22 +199,22 @@ snapshot.
 6. **Local LLM triage and investigator** (GLM 5.3 / DeepSeek V4.1 Flash on
    vLLM/SGLang), read-only tools, and the code-based verification gate. Build
    the eval set first.
-7. **Hardening and gaps:**
-   - encrypt packages at rest
-   - a legacy Windows build (Go 1.20) for Windows 7/8.1/2012 R2
-   - a static YARA-X build for ESXi and minimal appliances
+7. **Hardening and gaps** (most done in 0.4.0): still open:
    - verify the THOR Lite flags
-   - record file timestamps for SSH copies
-8. **Optional:** Velociraptor-style fleet orchestration through the client's
-   existing tools; code signing for the Windows binary (reduces antivirus
-   friction).
+   - run the legacy kit on real Windows 7 SP1 / 2008 R2 / 2012 R2 VMs
+   - buy a code-signing certificate (OV/EV on a hardware token) and sign kits
+   - a Windows 7-compatible YARA-X build (Rust `x86_64-win7-windows-msvc`, tier 3)
+   - Google Workspace and Ivanti (via its Integrity Checker Tool) collection
+   - test the Arista, Aruba CX, NetScaler and MikroTik profiles on real devices
 
 ---
 
 ## Open decisions
 
-- Whether to encrypt packages before upload (and the key-management scheme).
-- Whether to sign the Windows binaries (needs a code-signing certificate).
+- Lab key management for sealed packages: where the identity lives, who holds
+  backups, one key per case or per lab.
+- Which code-signing certificate to buy (OV vs EV) and where the key lives.
+- KAPE Enterprise licence: whether to buy one (raw NTFS now covers $MFT/$J).
 - Which hosts the lab pipeline and local models will run on (GPU sizing).
 - Default handling of sensitive categories (NTDS.dit, vCenter vmdir DB,
   memory) per engagement letter.

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ircollect/internal/acquire"
+	"ircollect/internal/model"
 )
 
 type acqView struct {
@@ -66,7 +67,7 @@ func (a *App) acqSession() (*acquire.Session, error) {
 		return nil, err
 	}
 	return &acquire.Session{Source: a.fp, Case: a.opt.Case, Operator: a.opt.Operator, OutRoot: a.opt.Out, ToolsDir: a.opt.Tools,
-		Progress: func(m string) { a.logf("acquire: %s", m) }}, nil
+		Clock: append([]model.ClockCheck(nil), a.clock...), Progress: func(m string) { a.logf("acquire: %s", m) }}, nil
 }
 
 func (a *App) record(res *acquire.Result) {
@@ -85,6 +86,7 @@ func (a *App) apiAcquireDisk(w http.ResponseWriter, r *http.Request) (any, error
 		Device  string `json:"device"`
 		SplitGB int64  `json:"split_gb"`
 		Verify  bool   `json:"verify"`
+		Format  string `json:"format"`
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -107,7 +109,8 @@ func (a *App) apiAcquireDisk(w http.ResponseWriter, r *http.Request) (any, error
 	d := *disk
 	return map[string]bool{"started": true}, a.startJob("disk image", func(ctx context.Context) error {
 		a.logf("acquire: imaging %s (%s, %d bytes)", d.Path, d.Model, d.Size)
-		res, err := s.ImageDisk(ctx, acquire.DiskOptions{Device: d.Path, Size: d.Size, SplitBytes: in.SplitGB << 30, Verify: in.Verify})
+		res, err := s.ImageDisk(ctx, acquire.DiskOptions{Device: d.Path, Size: d.Size, SplitBytes: in.SplitGB << 30, Verify: in.Verify,
+			Format: in.Format, Compress: true})
 		a.record(res)
 		return err
 	})

@@ -45,12 +45,21 @@ categories:
     items:
       - id: processes
         name: Processes with command lines
+        requires_tags: ['!ps2']
         type: command
         shell: powershell
         cmd: Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine,CreationDate,SessionId,@{n='Owner';e={$o=Invoke-CimMethod -InputObject $_ -MethodName GetOwner -ErrorAction SilentlyContinue; if($o.User){"$($o.Domain)\$($o.User)"}}} | ConvertTo-Csv -NoTypeInformation
         out: processes.csv
+      - id: processes_wmi
+        name: Processes with command lines (PowerShell 2 / WMI)
+        requires_tags: ['ps2']
+        type: command
+        shell: powershell
+        cmd: Get-WmiObject Win32_Process | ForEach-Object { $o = $_.GetOwner(); New-Object PSObject -Property @{ProcessId=$_.ProcessId; ParentProcessId=$_.ParentProcessId; Name=$_.Name; ExecutablePath=$_.ExecutablePath; CommandLine=$_.CommandLine; CreationDate=$_.CreationDate; SessionId=$_.SessionId; Owner="$($o.Domain)\$($o.User)"} } | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine,CreationDate,SessionId,Owner | ConvertTo-Csv -NoTypeInformation
+        out: processes.csv
       - id: process_hashes
         name: Hashes and signatures of running binaries
+        requires_tags: ['!ps-legacy']
         type: command
         shell: powershell
         timeout: 1800
@@ -60,6 +69,20 @@ categories:
             $s = Get-AuthenticodeSignature -LiteralPath $_ -ErrorAction SilentlyContinue
             [pscustomobject]@{Path=$_; SHA256=$h.Hash; Signature=$s.Status; Signer=$s.SignerCertificate.Subject}
           } | ConvertTo-Csv -NoTypeInformation
+        out: process_hashes.csv
+      - id: process_hashes_legacy
+        name: Hashes and signatures of running binaries (PowerShell 2-5.0)
+        requires_tags: ['ps-legacy']
+        type: command
+        shell: powershell
+        timeout: 1800
+        cmd: |
+          $sha = [Security.Cryptography.SHA256]::Create()
+          Get-WmiObject Win32_Process | Where-Object { $_.ExecutablePath } | ForEach-Object { $_.ExecutablePath } | Sort-Object -Unique | ForEach-Object {
+            $hash = ''; try { $fs = [IO.File]::Open($_, 'Open', 'Read', 'ReadWrite'); $hash = ([BitConverter]::ToString($sha.ComputeHash($fs)) -replace '-',''); $fs.Close() } catch {}
+            $s = Get-AuthenticodeSignature -FilePath $_ -ErrorAction SilentlyContinue
+            New-Object PSObject -Property @{Path=$_; SHA256=$hash; Signature="$($s.Status)"; Signer="$($s.SignerCertificate.Subject)"}
+          } | Select-Object Path,SHA256,Signature,Signer | ConvertTo-Csv -NoTypeInformation
         out: process_hashes.csv
       - id: modules
         name: Loaded DLLs per process
@@ -75,14 +98,22 @@ categories:
         name: Network connections with owning process
         type: command
         cmd: netstat -anob
+      - id: netstat_legacy
+        name: Connections with owning process (Windows 7 / 2008 R2)
+        requires_tags: ['windows-legacy']
+        type: command
+        cmd: netstat -ano
+        out: netstat-ano.txt
       - id: tcp
         name: TCP connections (structured)
+        requires_tags: ['!windows-legacy']
         type: command
         shell: powershell
         cmd: Get-NetTCPConnection | Select-Object LocalAddress,LocalPort,RemoteAddress,RemotePort,State,OwningProcess,CreationTime | ConvertTo-Csv -NoTypeInformation
         out: tcp.csv
       - id: udp
         name: UDP endpoints
+        requires_tags: ['!windows-legacy']
         type: command
         shell: powershell
         cmd: Get-NetUDPEndpoint | Select-Object LocalAddress,LocalPort,OwningProcess,CreationTime | ConvertTo-Csv -NoTypeInformation
@@ -153,7 +184,8 @@ categories:
             'Microsoft-Windows-PrintService/Operational','Microsoft-Windows-Partition/Diagnostic')
           foreach ($l in $logs) {
             $f = Join-Path '{out}' (($l -replace '[\\/:*?"<>| ]','_') + '.evtx')
-            wevtutil epl "$l" "$f" 2>$null
+            if ('{since_iso}') { wevtutil epl "$l" "$f" "/q:*[System[TimeCreated[@SystemTime>='{since_iso}']]]" 2>$null }
+            else { wevtutil epl "$l" "$f" 2>$null }
             if ($LASTEXITCODE -eq 0) { "OK      $l" } else { "absent  $l" }
           }
         out: export-summary.txt
@@ -167,7 +199,35 @@ categories:
       - id: evtx_all
         name: winevt\Logs\*.evtx
         type: files
+        incremental: true
         paths: ['%SystemRoot%\System32\winevt\Logs\*.evtx']
+
+  - id: ntfs_metadata
+    name: NTFS metadata ($MFT, USN journal, $LogFile)
+    description: Read straight from the raw volume, so locked system files need no shadow copy. Used for timelines and deleted-file evidence.
+    default: true
+    requires_admin: true
+    items:
+      - id: mft
+        name: Master File Table
+        type: ntfs
+        paths: ['C:\$MFT']
+      - id: usnjrnl
+        name: USN change journal ($J, sparse ranges skipped)
+        type: ntfs
+        paths: ['C:\$Extend\$UsnJrnl:$J']
+      - id: logfile
+        name: NTFS transaction log
+        type: ntfs
+        paths: ['C:\$LogFile']
+      - id: secure
+        name: Security descriptors
+        type: ntfs
+        paths: ['C:\$Secure:$SDS']
+      - id: boot
+        name: Volume boot record
+        type: ntfs
+        paths: ['C:\$Boot']
 
   - id: registry
     name: Registry hives
@@ -240,6 +300,7 @@ categories:
         paths: ['C:\ProgramData\Microsoft\Windows\WER']
       - id: usn
         name: USN journal (file system change log)
+        requires_tags: ['!windows-legacy']
         type: command
         timeout: 3600
         cmd: 'fsutil usn readjournal C: csv'
@@ -256,9 +317,17 @@ categories:
     items:
       - id: services
         name: Services
+        requires_tags: ['!ps2']
         type: command
         shell: powershell
         cmd: Get-CimInstance Win32_Service | Select-Object Name,DisplayName,State,StartMode,PathName,StartName,ProcessId,Description | ConvertTo-Csv -NoTypeInformation
+        out: services.csv
+      - id: services_wmi
+        name: Services (PowerShell 2 / WMI)
+        requires_tags: ['ps2']
+        type: command
+        shell: powershell
+        cmd: Get-WmiObject Win32_Service | Select-Object Name,DisplayName,State,StartMode,PathName,StartName,ProcessId,Description | ConvertTo-Csv -NoTypeInformation
         out: services.csv
       - id: tasks
         name: Scheduled tasks
@@ -289,11 +358,20 @@ categories:
               if ($v) { "=== $p"; $v | Format-List | Out-String -Width 4096 } } }
       - id: wmi
         name: WMI event subscriptions
+        requires_tags: ['!ps2']
         type: command
         shell: powershell
         cmd: |
           foreach ($c in '__EventFilter','__EventConsumer','__FilterToConsumerBinding') {
             "=== $c"; Get-CimInstance -Namespace root/subscription -ClassName $c -ErrorAction SilentlyContinue | Format-List * | Out-String -Width 4096 }
+      - id: wmi_legacy
+        name: WMI event subscriptions (PowerShell 2)
+        requires_tags: ['ps2']
+        type: command
+        shell: powershell
+        cmd: |
+          foreach ($c in '__EventFilter','__EventConsumer','__FilterToConsumerBinding') {
+            "=== $c"; Get-WmiObject -Namespace root\subscription -Class $c -ErrorAction SilentlyContinue | Format-List * | Out-String -Width 4096 }
       - id: startup
         name: Startup folders
         type: files
@@ -318,9 +396,20 @@ categories:
     items:
       - id: local_users
         name: Local users
+        requires_tags: ['!ps-legacy']
         type: command
         shell: powershell
         cmd: Get-LocalUser | Select-Object Name,Enabled,SID,LastLogon,PasswordLastSet,PasswordExpires,Description | ConvertTo-Csv -NoTypeInformation
+        out: local_users.csv
+      - id: local_users_legacy
+        name: Local users (before PowerShell 5.1)
+        requires_tags: ['ps-legacy']
+        type: command
+        shell: powershell
+        cmd: |
+          Get-WmiObject Win32_UserAccount -Filter "LocalAccount=True" | Select-Object Name,Disabled,Lockout,SID,PasswordRequired,PasswordExpires,Description | ConvertTo-Csv -NoTypeInformation
+          ([ADSI]"WinNT://$env:COMPUTERNAME").Children | Where-Object { $_.SchemaClassName -eq 'user' } | ForEach-Object {
+            "# $($_.Name): last login $($_.LastLogin), password age $([int]($_.PasswordAge.Value / 86400)) days" }
         out: local_users.csv
       - id: admins
         name: Local groups and members
@@ -328,9 +417,17 @@ categories:
         cmd: net localgroup administrators & net localgroup "Remote Desktop Users" & net localgroup "Remote Management Users"
       - id: profiles
         name: User profile folders
+        requires_tags: ['!ps2']
         type: command
         shell: powershell
         cmd: Get-CimInstance Win32_UserProfile | Select-Object SID,LocalPath,LastUseTime,Loaded,Special | ConvertTo-Csv -NoTypeInformation
+        out: user_profiles.csv
+      - id: profiles_wmi
+        name: User profile folders (PowerShell 2 / WMI)
+        requires_tags: ['ps2']
+        type: command
+        shell: powershell
+        cmd: Get-WmiObject Win32_UserProfile | Select-Object SID,LocalPath,LastUseTime,Loaded,Special | ConvertTo-Csv -NoTypeInformation
         out: user_profiles.csv
       - id: cmdkey
         name: Saved credentials (names only)
@@ -374,22 +471,40 @@ categories:
     items:
       - id: mp_status
         name: Defender status and exclusions
+        requires_tags: ['!windows-legacy']
         type: command
         shell: powershell
         cmd: |
           "=== Get-MpComputerStatus"; Get-MpComputerStatus | Format-List * | Out-String -Width 4096
           "=== Get-MpPreference"; Get-MpPreference | Format-List * | Out-String -Width 4096
           "=== Get-MpThreatDetection"; Get-MpThreatDetection | Format-List * | Out-String -Width 4096
+      - id: defender_registry
+        name: Defender / Security Essentials / SCEP exclusions and settings (registry, every Windows version)
+        type: command
+        shell: powershell
+        cmd: |
+          foreach ($root in 'HKLM:\SOFTWARE\Microsoft\Windows Defender','HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender',
+                            'HKLM:\SOFTWARE\Microsoft\Microsoft Antimalware','HKLM:\SOFTWARE\Policies\Microsoft\Microsoft Antimalware') {
+            foreach ($sub in '', '\Exclusions\Paths', '\Exclusions\Extensions', '\Exclusions\Processes', '\Exclusions\IpAddresses', '\Real-Time Protection', '\Spynet', '\Threats\ThreatIDDefaultAction') {
+              $v = Get-ItemProperty -Path ($root + $sub) -ErrorAction SilentlyContinue
+              if ($v) { "=== $root$sub"; $v | Format-List * | Out-String -Width 4096 } } }
       - id: mplog
         name: Defender support logs
         type: files
         paths: ['C:\ProgramData\Microsoft\Windows Defender\Support\*']
       - id: av_products
         name: Registered antivirus products
+        requires_tags: ['!ps2']
         type: command
         shell: powershell
         cmd: Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue | Format-List * | Out-String -Width 4096
 
+      - id: av_products_wmi
+        name: Registered antivirus products (PowerShell 2 / WMI)
+        requires_tags: ['ps2']
+        type: command
+        shell: powershell
+        cmd: Get-WmiObject -Namespace root\SecurityCenter2 -Class AntiVirusProduct -ErrorAction SilentlyContinue | Format-List * | Out-String -Width 4096
   - id: suspicious_files
     name: Executables in user-writable places
     description: Hash list of scripts and binaries under Users, ProgramData, Temp, Public

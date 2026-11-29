@@ -248,9 +248,10 @@ build a legacy binary with Go 1.20.
 * **Some filename IOCs could be skipped.** Patterns that use regex features
   Go doesn't support (such as look-ahead) are skipped and counted. In the
   bundled signature-base set, all 3,849 load.
-* **Linux YARA-X needs glibc.** The YARA-X build for Linux is dynamically
-  linked. On ESXi and minimal appliances the scan falls back to IOC checks
-  only.
+* **Linux YARA-X is static.** The YARA-X Linux builds are static-pie and need
+  no libraries; they were run offline on Alpine (musl) and CentOS 6 (glibc
+  2.12). The Windows build needs Windows 10 or later, so the legacy Windows
+  kits fall back to indicator scanning if it won't start.
 * **Windows on ARM uses the x64 engine.** It runs under Windows emulation,
   because YARA-X v1.23.0 has no ARM build for Windows.
 
@@ -260,10 +261,36 @@ build a legacy binary with Go 1.20.
   detection is tested against a simulated IOS XE device, but not yet against
   every vendor's real hardware. Test each platform in your lab before using it
   on a case.
-* Over SSH, file timestamps from remote devices are not recorded (content
-  hashes are).
 * M365 cmdlet names follow Microsoft-Extractor-Suite and can change between
   versions.
-* Packages are protected in transit by TLS with a pinned certificate. They
-  are not encrypted at rest; use encrypted storage on the case server and for
-  transport.
+* Packages are protected in transit by TLS with a pinned certificate, and
+  sealed at rest when `encrypt_to` is set (age, lab key). Without it, use
+  encrypted storage on the case server and for transport.
+* The Arista, Aruba CX, NetScaler and MikroTik profiles are written from vendor
+  documentation and not yet run on real devices. The legacy Windows build has
+  not yet been run on real Windows 7 / 2008 R2 machines.
+
+## What 0.4 added
+
+* **Clock trust:** clock error measured against the case server, NTP, a time
+  read from a trusted clock, or the device over SSH; warnings at 2 minutes;
+  corrections applied in the lab (`clock-corrections.json`).
+* **Encrypted packages** (age; `ircollect keygen`, `encrypt_to`,
+  `verify|decrypt|mulder-prep --identity`).
+* **Per-host upload tokens** bound to each machine's source ID, with expiry,
+  revocation and `--require-host-tokens`.
+* **Fleet mode** for 50–100 machines: a plan on the server, `--fleet` on the
+  hosts, a dashboard, and a list of expected hosts not yet seen.
+* **Incremental collection** with `--since last|72h|<time>`.
+* **Legacy Windows kits** (Go 1.20) for Windows 7 SP1 to 2012 R2, with
+  PowerShell 2, WMI and wmic fallbacks.
+* **Raw NTFS** reading: `$MFT`, `$J`, `$LogFile`, `$Secure:$SDS` and locked files
+  without KAPE or shadow copies; MFT-based user-file listing.
+* **E01 disk images** (verified with libewf).
+* **EDR allowlist** per kit, and Authenticode / Apple code-signing in the kit
+  build; `KAPE_DIR` packages your licensed KAPE.
+* **New platforms:** Arista EOS, Aruba AOS-CX, NetScaler, MikroTik,
+  Kubernetes, Okta.
+* **Remote file timestamps** for SSH copies (GNU, BusyBox and BSD).
+
+See the user guide, chapter 21.

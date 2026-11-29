@@ -33,11 +33,13 @@ categories:
         type: files
         recursive: true
         max_size_mb: 1024
+        incremental: true
         paths: ['/var/log/vmware', '/storage/log/vmware']
       - id: audit
         name: Audit and auth logs
         type: files
         recursive: true
+        incremental: true
         paths: ['/var/log/audit', '/var/log/auth.log']
 
   - id: web_integrity

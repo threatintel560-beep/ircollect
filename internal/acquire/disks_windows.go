@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"strings"
 	"time"
 
 	"ircollect/internal/fingerprint"
@@ -17,8 +18,9 @@ func listDisks() ([]Disk, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	b, err := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", fingerprint.EncodePS(script)).Output()
-	if err != nil {
-		return nil, err
+	if err != nil || len(strings.TrimSpace(string(b))) == 0 {
+		// Windows 7 / 2008 R2 have no Get-Disk: ask WMI instead.
+		return listDisksWMI()
 	}
 	type row struct {
 		Number       int
@@ -43,4 +45,15 @@ func listDisks() ([]Disk, error) {
 			Model: r.FriendlyName, Size: r.Size, Removable: bus == "USB" || bus == "7" || bus == "SD" || bus == "12", System: r.IsBoot || r.IsSystem})
 	}
 	return out, nil
+}
+
+// listDisksWMI works on every Windows version (wmic, no PowerShell needed).
+func listDisksWMI() ([]Disk, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	b, err := exec.CommandContext(ctx, "wmic", "diskdrive", "get", "Index,Model,Size,InterfaceType,MediaType", "/format:list").Output()
+	if err != nil {
+		return nil, fmt.Errorf("listing disks (Get-Disk and wmic both failed): %w", err)
+	}
+	return parseWMICDisks(string(b)), nil
 }

@@ -138,6 +138,7 @@ categories:
         type: files
         recursive: true
         max_size_mb: 1024
+        incremental: true
         paths: ['/var/run/log', '/var/log', '/scratch/log']
 
   - id: threat_scan

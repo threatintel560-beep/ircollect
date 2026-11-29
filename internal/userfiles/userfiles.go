@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"ircollect/internal/fileorigin"
+	"ircollect/internal/ntfsraw"
 )
 
 // Entry is one file found in a user folder.
@@ -94,6 +96,7 @@ type Options struct {
 	MaxFiles  int   // per root folder: stop listing it after this many files
 	MaxDepth  int   // levels below each root (default 6)
 	MaxPerDir int   // files listed from any single directory (default 5000)
+	UseMFT    bool  // Windows: read the MFT of each drive instead of walking (needs admin)
 	Exclude   []string
 	Progress  func(string)
 }
@@ -120,6 +123,13 @@ func Inventory(ctx context.Context, o Options) ([]Entry, error) {
 	}
 	if o.MaxPerDir <= 0 {
 		o.MaxPerDir = 5000
+	}
+	if o.UseMFT && runtime.GOOS == "windows" {
+		if out, err := inventoryViaMFT(ctx, o); err == nil {
+			return out, nil
+		} else {
+			o.Progress("MFT listing unavailable (" + err.Error() + "); walking folders instead")
+		}
 	}
 	cutoff := time.Now().AddDate(0, 0, -o.Days)
 	maxSize := o.MaxSizeMB << 20
@@ -269,3 +279,31 @@ func itoa(n int) string {
 	}
 	return string(b[i:])
 }
+
+// inventoryViaMFT groups the roots by drive letter and reads each drive's MFT.
+func inventoryViaMFT(ctx context.Context, o Options) ([]Entry, error) {
+	drives := map[string]bool{}
+	for _, r := range o.Roots {
+		if len(r) >= 2 && r[1] == ':' {
+			drives[strings.ToUpper(r[:2])] = true
+		} else {
+			return nil, errNotDriveRoot
+		}
+	}
+	var all []Entry
+	for d := range drives {
+		v, err := ntfsraw.Open(`\\.\` + d)
+		if err != nil {
+			return nil, err
+		}
+		es, err := InventoryFromVolume(ctx, v, d, o)
+		v.Close()
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, es...)
+	}
+	return all, nil
+}
+
+var errNotDriveRoot = errors.New("roots are not all drive-letter paths")

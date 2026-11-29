@@ -78,7 +78,12 @@ type Item struct {
 	RequiresVars []string `yaml:"requires_vars"`
 	PerRegion    bool     `yaml:"per_region"`
 	LocalOnly    bool     `yaml:"local_only"`
-	MinScore     int      `yaml:"min_score"` // scan: copy matches at or above this score
+	MinScore     int      `yaml:"min_score"`   // scan: copy matches at or above this score
+	Device       string   `yaml:"device"`      // ntfs: raw volume or image (default: from the path's drive letter)
+	Incremental  bool     `yaml:"incremental"` // files: with --since, skip files not modified since then
+	URL          string   `yaml:"url"`         // http: first page (placeholders allowed)
+	AuthEnv      string   `yaml:"auth_env"`    // http: environment variable holding the API token
+	AuthScheme   string   `yaml:"auth_scheme"` // http: Authorization scheme (Bearer, SSWS, ...)
 }
 
 // ItemKey is the stable "profile/category/item" name.
@@ -195,8 +200,17 @@ func (p *Profile) validate() error {
 				if len(it.Tool) == 0 {
 					return fmt.Errorf("profile %s/%s/%s: tool required", p.ID, c.ID, it.ID)
 				}
+			case "ntfs":
+				if len(it.Paths) == 0 {
+					return fmt.Errorf("profile %s/%s/%s: paths required", p.ID, c.ID, it.ID)
+				}
+				it.LocalOnly = true
 			case "userfiles", "scan":
 				it.LocalOnly = true // these walk the local file system
+			case "http":
+				if it.URL == "" {
+					return fmt.Errorf("profile %s/%s/%s: url required", p.ID, c.ID, it.ID)
+				}
 			default:
 				return fmt.Errorf("profile %s/%s/%s: unknown type %q", p.ID, c.ID, it.ID, it.Type)
 			}

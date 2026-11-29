@@ -145,6 +145,12 @@ func TestGUIEndToEnd(t *testing.T) {
 		t.Fatal("acquire state missing")
 	}
 
+	// Clock: a trusted clock 10 minutes behind this machine must warn.
+	behind := time.Now().Add(-10 * time.Minute).Format(time.RFC3339)
+	if code, m, _ := call("POST", "/api/clock", "testtoken", "", map[string]any{"method": "manual", "trusted_time": behind}); code != 200 || m["warning"] == "" || m["warning"] == nil {
+		t.Fatalf("clock check: %d %v", code, m)
+	}
+
 	// Collect.
 	if code, m, _ := call("POST", "/api/collect", "testtoken", "", map[string]any{}); code != 200 {
 		t.Fatalf("collect: %v", m)
@@ -160,8 +166,11 @@ func TestGUIEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	man, _ := os.ReadFile(strings.TrimSuffix(zip, ".zip") + ".manifest.json")
+	if !bytes.Contains(man, []byte(`"method": "manual"`)) {
+		t.Fatal("clock check not saved in the manifest")
+	}
 	if !bytes.Contains(man, []byte("invoice.hta.ircq")) || !bytes.Contains(man, []byte(`"case": "GUI-T1"`)) {
-		t.Fatalf("manifest missing chosen file or case:\n%s", man[:min(len(man), 2000)])
+		t.Fatalf("manifest missing chosen file or case:\n%s", man[:minInt(len(man), 2000)])
 	}
 	if bytes.Contains(man, []byte(`"category": "`+strings.Replace(keep, "/system", "/volatile", 1))) {
 		t.Fatal("a category the operator switched off was collected")
@@ -180,4 +189,11 @@ func TestGUIEndToEnd(t *testing.T) {
 		t.Fatal("GUI did not stop")
 	}
 	fmt.Fprintln(io.Discard)
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }

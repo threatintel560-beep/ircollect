@@ -90,19 +90,21 @@ categories:
       - id: varlog
         name: /var/log
         type: files
+        incremental: true
         recursive: true
         max_size_mb: 1024
         paths: ['/var/log']
       - id: runjournal
         name: /run/log/journal
         type: files
+        incremental: true
         recursive: true
         paths: ['/run/log/journal']
       - id: journal_text
         name: Journal as text (last N days)
         type: command
         timeout: 1800
-        cmd: 'journalctl --no-pager --utc -o short-iso-precise --since "-{days} days" 2>/dev/null'
+        cmd: 'S="{since_epoch}"; if [ -n "$S" ]; then journalctl --no-pager --utc -o short-iso-precise --since "@$S" 2>/dev/null; else journalctl --no-pager --utc -o short-iso-precise --since "-{days} days" 2>/dev/null; fi'
         out: journal.txt
 
   - id: user_activity

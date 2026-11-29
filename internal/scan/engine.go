@@ -172,7 +172,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	if o.IOCs != nil && len(o.IOCs.Hashes) > 0 {
 		workers := o.Threads
 		if workers <= 0 {
-			workers = max(1, runtime.NumCPU()/2)
+			workers = halfCPU()
 		}
 		var next, done atomic.Int64
 		var wg sync.WaitGroup
@@ -301,7 +301,7 @@ func runYara(ctx context.Context, o Options, files []fileInfo) ([]Finding, error
 
 	threads := o.Threads
 	if threads <= 0 {
-		threads = max(1, runtime.NumCPU()/2) // leave room for the user's work
+		threads = halfCPU() // leave room for the user's work
 	}
 	args := []string{"scan", "--scan-list", "--output-format=ndjson", "--print-meta", "--disable-console-logs",
 		"--disable-warnings", "--threads=" + strconv.Itoa(threads)}
@@ -459,4 +459,12 @@ func FindRules(rulesDir string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// halfCPU leaves room for the user's work.
+func halfCPU() int {
+	if n := runtime.NumCPU() / 2; n > 1 {
+		return n
+	}
+	return 1
 }

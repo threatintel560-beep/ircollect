@@ -142,3 +142,20 @@ func keys(m map[string]FileEntry) []string {
 	}
 	return k
 }
+
+func TestEffectiveOffset(t *testing.T) {
+	cases := []struct {
+		checks []model.ClockCheck
+		want   float64
+	}{
+		{nil, 0},
+		{[]model.ClockCheck{{Method: "case-server", OffsetSeconds: 5}, {Method: "ntp", OffsetSeconds: 7}}, 7},
+		{[]model.ClockCheck{{Method: "device", OffsetSeconds: 600}, {Method: "case-server", OffsetSeconds: -2}}, 598},
+		{[]model.ClockCheck{{Method: "manual", OffsetSeconds: -300}}, -300},
+	}
+	for _, c := range cases {
+		if got, _ := EffectiveOffset(c.checks); got != c.want {
+			t.Fatalf("%+v: got %v want %v", c.checks, got, c.want)
+		}
+	}
+}

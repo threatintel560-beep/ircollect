@@ -78,17 +78,17 @@ func Dial(opt Options) (*Conn, error) {
 	}
 	// Network gear in the field often only speaks old algorithms. We are a
 	// read-only client, so accept them rather than fail to collect.
-	sup, insec := ssh.SupportedAlgorithms(), ssh.InsecureAlgorithms()
+	kex, ciphers, macs, hostKeys := sshAlgorithms()
 	c.cfg = &ssh.ClientConfig{
 		User:    opt.User,
 		Auth:    auths,
 		Timeout: opt.Timeout,
 		Config: ssh.Config{
-			KeyExchanges: append(sup.KeyExchanges, insec.KeyExchanges...),
-			Ciphers:      append(sup.Ciphers, insec.Ciphers...),
-			MACs:         append(sup.MACs, insec.MACs...),
+			KeyExchanges: kex,
+			Ciphers:      ciphers,
+			MACs:         macs,
 		},
-		HostKeyAlgorithms: append(sup.HostKeys, insec.HostKeys...),
+		HostKeyAlgorithms: hostKeys,
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			sum := sha256.Sum256(key.Marshal())
 			fp := "SHA256:" + strings.TrimRight(base64.StdEncoding.EncodeToString(sum[:]), "=")
@@ -198,7 +198,7 @@ type Shell struct {
 var ansiRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][A-Za-z0-9]|\x1b[=>]`)
 
 // DefaultPager matches common "more" prompts.
-const DefaultPager = `(?i)(--\s*more\s*--|<--- More --->|\(more\)|-- More --|Press any key to continue)\s*$`
+const DefaultPager = `(?i)(--\s*more\s*--|<--- More --->|\(more\)|-- More --|Press any key to continue|-- \[Q quit\|D dump\|down\])\s*$`
 
 // OpenShell starts an interactive shell and learns the prompt.
 func (c *Conn) OpenShell(pager string) (*Shell, error) {
@@ -253,7 +253,11 @@ func (sh *Shell) read(r io.Reader) {
 				cut := len(tail) - loc[0]
 				sh.buf.Truncate(sh.buf.Len() - cut)
 				sh.mu.Unlock()
-				sh.stdin.Write([]byte(" "))
+				reply := " "
+				if strings.Contains(tail[loc[0]:], "D dump") {
+					reply = "D" // RouterOS: print the rest without paging
+				}
+				sh.stdin.Write([]byte(reply))
 			} else {
 				sh.mu.Unlock()
 			}

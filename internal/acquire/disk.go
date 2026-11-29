@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"ircollect/internal/ewf"
 	"ircollect/internal/model"
 )
 
@@ -33,9 +34,41 @@ func ListDisks() ([]Disk, error) { return listDisks() }
 // DiskOptions configures an image.
 type DiskOptions struct {
 	Device     string
-	Size       int64 // from ListDisks; 0 = find out by seeking
-	SplitBytes int64 // 0 = one file (.dd); otherwise .001, .002, ...
-	Verify     bool  // re-read the written image and compare hashes
+	Size       int64  // from ListDisks; 0 = find out by seeking
+	SplitBytes int64  // raw: 0 = one file (.dd), otherwise .001, .002 ...; e01: segment size (0 = 2 GiB)
+	Verify     bool   // re-read the written image and compare hashes
+	Format     string // "raw" (default) or "e01"
+	Compress   bool   // e01: zlib-compress chunks
+}
+
+// sink receives image bytes and reports the files it wrote.
+type sink interface {
+	io.Writer
+	finish() ([]model.AcqFile, []string, error)
+}
+
+func (w *splitWriter) finish() ([]model.AcqFile, []string, error) {
+	err := w.closePart()
+	return w.parts, nil, err
+}
+
+type ewfSink struct{ w *ewf.Writer }
+
+func (e *ewfSink) Write(p []byte) (int, error) { return e.w.Write(p) }
+func (e *ewfSink) finish() ([]model.AcqFile, []string, error) {
+	res, err := e.w.Close()
+	if res == nil {
+		return nil, nil, err
+	}
+	var files []model.AcqFile
+	for _, sg := range res.Segments {
+		files = append(files, model.AcqFile{Name: sg.Name, Size: sg.Size, SHA256: sg.SHA256})
+	}
+	notes := []string{fmt.Sprintf("EWF-E01 image (%d segment(s), %d chunks of 32 KiB); MD5 %s and SHA-1 %s are stored inside the image", len(files), res.Chunks, res.MD5, res.SHA1)}
+	if res.PaddedBytes > 0 {
+		notes = append(notes, fmt.Sprintf("the media size was not a whole number of sectors: the image adds %d zero bytes at the end; the SHA-256 in this record covers the original bytes only", res.PaddedBytes))
+	}
+	return files, notes, err
 }
 
 const (
@@ -143,7 +176,17 @@ func (w *splitWriter) closePart() error {
 func (s *Session) imageFrom(ctx context.Context, src io.ReaderAt, size int64, dir, base string, o DiskOptions) (model.AcqItem, error) {
 	item := model.AcqItem{Type: "disk", Tool: "ircollect (native raw imager)", Started: time.Now().UTC(), Size: size}
 	md, sh := md5.New(), sha256.New()
-	out := &splitWriter{dir: dir, base: base, limit: o.SplitBytes}
+	var out sink = &splitWriter{dir: dir, base: base, limit: o.SplitBytes}
+	if o.Format == "e01" {
+		ew, err := ewf.NewWriter(dir, base, ewf.Options{MediaSize: size, SegmentBytes: o.SplitBytes, Compress: o.Compress,
+			Physical: true, Info: ewf.Info{Case: s.Case, Evidence: o.Device, Examiner: s.Operator, Description: "ircollect disk acquisition",
+				Notes: "source " + s.Source.SourceID + " " + s.Source.Hostname, Acquired: item.Started}})
+		if err != nil {
+			return item, err
+		}
+		out = &ewfSink{w: ew}
+		item.Tool = "ircollect (native EWF-E01 imager)"
+	}
 	w := io.MultiWriter(out, md, sh)
 	buf := make([]byte, chunk)
 	zero := make([]byte, chunk)
@@ -185,10 +228,12 @@ func (s *Session) imageFrom(ctx context.Context, src io.ReaderAt, size int64, di
 			s.progress("disk %s: %.1f%% (%d of %d MB, %.0f MB/s)", filepath.Base(base), float64(off)*100/float64(size), off>>20, size>>20, float64(off>>20)/el)
 		}
 	}
-	if err := out.closePart(); err != nil && runErr == nil {
+	files, notes, err := out.finish()
+	if err != nil && runErr == nil {
 		runErr = err
 	}
-	item.Files = out.parts
+	item.Files = files
+	item.Notes = append(item.Notes, notes...)
 	item.MD5, item.SHA256 = hex.EncodeToString(md.Sum(nil)), hex.EncodeToString(sh.Sum(nil))
 	item.Ended = time.Now().UTC()
 	item.Complete = runErr == nil && off == size
@@ -203,7 +248,18 @@ func (s *Session) imageFrom(ctx context.Context, src io.ReaderAt, size int64, di
 		}
 		item.Notes = append(item.Notes, fmt.Sprintf("%d bytes in %d ranges could not be read and were zero-filled", bad, len(item.BadRanges)))
 	}
-	if item.Complete && o.Verify {
+	if item.Complete && o.Verify && o.Format == "e01" {
+		s.progress("verifying the written E01 image (decoding every chunk) ...")
+		c, err := ewf.Verify(filepath.Join(dir, item.Files[0].Name))
+		switch {
+		case err != nil:
+			item.Complete, item.Error = false, "E01 verification failed: "+err.Error()
+		case c.MediaBytes == size && c.SHA256 != item.SHA256:
+			item.Complete, item.Error = false, "E01 verification failed: decoded media hashes to "+c.SHA256
+		default:
+			item.Notes = append(item.Notes, "E01 image decoded and verified after writing (all section and chunk checksums, stored MD5)")
+		}
+	} else if item.Complete && o.Verify {
 		s.progress("verifying the written image ...")
 		h := sha256.New()
 		for _, p := range item.Files {

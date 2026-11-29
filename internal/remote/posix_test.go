@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +24,9 @@ import (
 
 // fakePosix runs exec requests with the local /bin/sh, like an appliance
 // with a bash shell.
+// fakeBin, when set, is put first on PATH for commands the fake host runs.
+var fakeBin string
+
 func fakePosix(t *testing.T) (string, int) {
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	signer, _ := ssh.NewSignerFromKey(priv)
@@ -57,6 +61,9 @@ func fakePosix(t *testing.T) (string, int) {
 							ssh.Unmarshal(r.Payload, &p)
 							r.Reply(true, nil)
 							c := exec.Command("/bin/sh", "-c", p.Cmd)
+							if fakeBin != "" {
+								c.Env = append(os.Environ(), "PATH="+fakeBin+":"+os.Getenv("PATH"))
+							}
 							c.Stdout, c.Stderr = ch, ch.Stderr()
 							c.Run()
 							code := uint32(0)
@@ -92,6 +99,9 @@ func TestRemotePosixFiles(t *testing.T) {
 	os.MkdirAll(filepath.Join(src, "sub dir"), 0o755)
 	os.WriteFile(filepath.Join(src, "a.log"), []byte("alpha\n"), 0o644)
 	os.WriteFile(filepath.Join(src, "sub dir", "it's.log"), []byte("quoted name\n"), 0o644)
+	want := time.Date(2024, 3, 14, 9, 26, 53, 0, time.UTC)
+	os.Chtimes(filepath.Join(src, "a.log"), want, want)
+	os.Chtimes(filepath.Join(src, "sub dir", "it's.log"), want, want)
 
 	fp := &model.Fingerprint{Kind: model.KindHost, Platform: "linux", Hostname: "appliance", Tags: []string{"linux"}, MachineID: "m-1"}
 	fp.ComputeSourceID()
@@ -116,6 +126,11 @@ func TestRemotePosixFiles(t *testing.T) {
 	got := map[string]bool{}
 	for _, a := range res.Manifest.Artifacts {
 		got[filepath.Base(a.Path)] = true
+		if strings.HasSuffix(a.Path, ".log") {
+			if a.OrigModTime == nil || a.OrigModTime.Unix() != want.Unix() || a.OrigSize == 0 {
+				t.Fatalf("remote copy lacks original timestamp/size: %+v", a)
+			}
+		}
 		if a.SourceID != fp.SourceID {
 			t.Fatal("artifact not tied to source")
 		}
@@ -124,5 +139,28 @@ func TestRemotePosixFiles(t *testing.T) {
 		if !got[want] {
 			t.Fatalf("missing %s in %v", want, got)
 		}
+	}
+}
+
+func TestDeviceClockSkew(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs /bin/sh")
+	}
+	fakeBin = t.TempDir()
+	defer func() { fakeBin = "" }()
+	// A device whose clock runs 10 minutes slow.
+	os.WriteFile(filepath.Join(fakeBin, "date"), []byte("#!/bin/sh\necho $(( $(/bin/date -u +%s) - 600 ))\n"), 0o755)
+	host, port := fakePosix(t)
+	conn, err := Dial(Options{Host: host, Port: port, User: "root"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	off, _, err := DeviceClock(context.Background(), conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off < 598*time.Second || off > 602*time.Second {
+		t.Fatalf("device 10 minutes slow should give about +600 s, got %s", off)
 	}
 }

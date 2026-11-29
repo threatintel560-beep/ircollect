@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -18,10 +20,12 @@ import (
 
 // Options carries provider-specific identifiers from the command line.
 type Options struct {
-	Tenant     string // M365: tenant domain, e.g. contoso.onmicrosoft.com
-	AppID      string // M365: app registration client ID (app-only auth)
-	CertThumb  string // M365: certificate thumbprint for the app registration
-	AWSProfile string
+	Tenant      string // M365: tenant domain, e.g. contoso.onmicrosoft.com
+	AppID       string // M365: app registration client ID (app-only auth)
+	CertThumb   string // M365: certificate thumbprint for the app registration
+	AWSProfile  string
+	KubeContext string // Kubernetes: kubectl context (default: the current one)
+	OktaOrg     string // Okta: org URL, e.g. https://example.okta.com (token in OKTA_API_TOKEN)
 }
 
 // Candidate is a cloud source that can be collected from.
@@ -48,7 +52,7 @@ func newFP(provider, id, name string) *model.Fingerprint {
 // Detect checks each provider's CLI and current sign-in.
 func Detect(opt Options) []Candidate {
 	var out []Candidate
-	out = append(out, detectAWS(opt), detectAzure(), detectGCP(), detectM365(opt))
+	out = append(out, detectAWS(opt), detectAzure(), detectGCP(), detectM365(opt), detectKubernetes(opt), detectOkta(opt))
 	return out
 }
 
@@ -201,4 +205,85 @@ func AWSRegions(opt Options) func(context.Context) ([]string, error) {
 		}
 		return strings.Fields(string(out)), nil
 	}
+}
+
+func detectKubernetes(opt Options) Candidate {
+	c := Candidate{Provider: "kubernetes"}
+	if _, err := exec.LookPath("kubectl"); err != nil {
+		c.Detail = "kubectl not installed"
+		return c
+	}
+	ctxName := opt.KubeContext
+	if ctxName == "" {
+		ctxName, _ = run(15*time.Second, "kubectl", "config", "current-context")
+	}
+	if ctxName == "" {
+		c.Detail = "no kubectl context (set one or pass --kube-context)"
+		return c
+	}
+	// kube-system's UID identifies the cluster across contexts and renames.
+	uid, err := run(30*time.Second, "kubectl", "--context", ctxName, "get", "namespace", "kube-system", "-o", "jsonpath={.metadata.uid}")
+	if err != nil || uid == "" {
+		c.Detail = "cluster not reachable with context " + ctxName
+		return c
+	}
+	server, _ := run(15*time.Second, "kubectl", "--context", ctxName, "config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}")
+	who, _ := run(15*time.Second, "kubectl", "--context", ctxName, "auth", "whoami", "-o", "jsonpath={.status.userInfo.username}")
+	id := strings.ReplaceAll(uid, "-", "")
+	if len(id) > 16 {
+		id = id[:16]
+	}
+	c.FP = newFP("kubernetes", id, "k8s-"+ctxName)
+	c.FP.Extra["api_server"] = server
+	c.FP.Extra["signed_in_as"] = who
+	c.FP.HardwareUUID = uid
+	c.FP.SetVar("kube_context", ctxName)
+	c.Ready, c.Detail = true, fmt.Sprintf("context %s (%s)", ctxName, server)
+	return c
+}
+
+func detectOkta(opt Options) Candidate {
+	c := Candidate{Provider: "okta"}
+	org := strings.TrimRight(opt.OktaOrg, "/")
+	if org == "" {
+		org = strings.TrimRight(os.Getenv("OKTA_ORG"), "/")
+	}
+	if org == "" {
+		c.Detail = "no org (pass --okta-org https://<org>.okta.com)"
+		return c
+	}
+	if !strings.HasPrefix(org, "https://") {
+		org = "https://" + org
+	}
+	token := os.Getenv("OKTA_API_TOKEN")
+	if token == "" {
+		c.Detail = "OKTA_API_TOKEN is not set (create a read-only admin API token)"
+		return c
+	}
+	req, _ := http.NewRequest(http.MethodGet, org+"/api/v1/users/me", nil)
+	req.Header.Set("Authorization", "SSWS "+token)
+	req.Header.Set("Accept", "application/json")
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		c.Detail = "cannot reach " + org + ": " + err.Error()
+		return c
+	}
+	defer resp.Body.Close()
+	var me struct {
+		ID      string `json:"id"`
+		Profile struct {
+			Login string `json:"login"`
+		} `json:"profile"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&me) != nil {
+		c.Detail = "token rejected by " + org + " (" + resp.Status + ")"
+		return c
+	}
+	host := strings.TrimPrefix(org, "https://")
+	c.FP = newFP("okta", strings.SplitN(host, ".", 2)[0], "okta-"+host)
+	c.FP.Domain = host
+	c.FP.Extra["signed_in_as"] = me.Profile.Login
+	c.FP.SetVar("okta_org", org)
+	c.Ready, c.Detail = true, org+" as "+me.Profile.Login
+	return c
 }

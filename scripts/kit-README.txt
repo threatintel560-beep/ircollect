@@ -31,6 +31,22 @@ delete the package; restore them in the lab with: ircollect decode <file> <out>
 Settings
   Copy ircollect.json.example to ircollect.json and fill in the case, server,
   token and pin so the field team does not have to type them.
+  Add "encrypt_to": ["age1..."] (the lab's public key from 'ircollect keygen')
+  to seal packages so only the lab can open them.
+
+Before you go
+  Send EDR-ALLOWLIST.md to the client's security team so they can allow this
+  kit by hash (or signer) before you arrive.
+  Check the machine's clock on the "This machine" step (or --ntp /
+  --trusted-time); a warning appears if it is 2 minutes or more out.
+
+Many machines
+  Start the case server with --plan and --expect, then run on every host:
+    ircollect collect --fleet --config <shared>\ircollect.json
+  Watch https://<case server>:8443/dashboard (password: the case token).
+
+Old Windows (7, 8.1, 2008 R2, 2012 R2)
+  Use the windows-legacy kit; it opens the text menu by default.
 
 Folders
   rules/yara   YARA rules (add your own .yar files here)

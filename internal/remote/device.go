@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,9 @@ type probe struct {
 
 // Order matters: specific signatures before generic ones.
 var showVersionProbes = []probe{
+	{"", "netscaler", []string{"citrix", "netscaler"}, regexp.MustCompile(`NetScaler NS[0-9]|Citrix ADC|NetScaler ADC`)},
+	{"", "arista-eos", []string{"arista", "arista-eos"}, regexp.MustCompile(`(?m)^Arista |Arista Networks|Software image version:\s*4\.`)},
+	{"", "aruba-aoscx", []string{"aruba", "aruba-aoscx"}, regexp.MustCompile(`ArubaOS-CX|AOS-CX`)},
 	{"", "cisco-asa", []string{"cisco", "cisco-asa"}, regexp.MustCompile(`Cisco Adaptive Security Appliance|Firepower Threat Defense`)},
 	{"", "cisco-nxos", []string{"cisco", "cisco-nxos"}, regexp.MustCompile(`Cisco Nexus Operating System|NX-OS`)},
 	{"", "cisco-iosxr", []string{"cisco", "cisco-iosxr"}, regexp.MustCompile(`Cisco IOS XR Software`)},
@@ -46,6 +50,9 @@ var fieldRes = map[string][]*regexp.Regexp{
 		regexp.MustCompile(`(?mi)^serial:\s*(\S+)`),
 		regexp.MustCompile(`(?mi)^Serial-Number:\s*(\S+)`),
 		regexp.MustCompile(`(?m)^Chassis\s+\S*\s*(\S+)`),
+		regexp.MustCompile(`(?mi)^Serial number:\s*(\S+)`),
+		regexp.MustCompile(`(?mi)^Serial Number\s+:\s*(\S+)`),
+		regexp.MustCompile(`(?mi)^\s*serial-number:\s*(\S+)`),
 	},
 	"hostname": {
 		regexp.MustCompile(`(?m)^(\S+) uptime is`),
@@ -57,12 +64,19 @@ var fieldRes = map[string][]*regexp.Regexp{
 		regexp.MustCompile(`(?mi)^Junos:\s*(\S+)`),
 		regexp.MustCompile(`(?mi)^sw-version:\s*(\S+)`),
 		regexp.MustCompile(`(?mi)^Version:\s*(.+)$`),
+		regexp.MustCompile(`NetScaler (NS[0-9.]+: Build [0-9]+(?:\.[0-9]+)*)`),
+		regexp.MustCompile(`(?mi)^Software image version:\s*(\S+)`),
+		regexp.MustCompile(`(?mi)^Version\s+:\s*(\S+)`),
+		regexp.MustCompile(`(?mi)^\s*version:\s*(.+)$`),
 	},
 	"model": {
 		regexp.MustCompile(`(?mi)^Model:\s*(.+)$`),
 		regexp.MustCompile(`(?mi)^model:\s*(\S+)`),
 		regexp.MustCompile(`(?mi)^Hardware:\s*([^,\n]+)`),
 		regexp.MustCompile(`(?mi)^cisco (\S+) .*processor`),
+		regexp.MustCompile(`(?m)^Arista (\S+)`),
+		regexp.MustCompile(`(?mi)^Product Name\s+:\s*(.+)$`),
+		regexp.MustCompile(`(?mi)^\s*board-name:\s*(.+)$`),
 	},
 	"image": {
 		regexp.MustCompile(`System image file is "([^"]+)"`),
@@ -166,6 +180,29 @@ func Fingerprint(ctx context.Context, conn *Conn, pager, enable string) (*model.
 		}
 	}
 	if !identified {
+		if out := try("show ns version"); regexp.MustCompile(`NetScaler|Citrix ADC`).MatchString(out) {
+			f.Platform = "netscaler"
+			f.AddTag("citrix")
+			f.AddTag("netscaler")
+			applyFields(f, out)
+			identified = true
+		}
+	}
+	if !identified {
+		if out := try("/system resource print"); regexp.MustCompile(`(?mi)^\s*(board-name|architecture-name):|RouterOS`).MatchString(out) {
+			f.Platform = "mikrotik"
+			f.AddTag("mikrotik")
+			applyFields(f, out)
+			applyFields(f, try("/system routerboard print"))
+			if id := try("/system identity print"); id != "" {
+				if m := regexp.MustCompile(`(?mi)^\s*name:\s*(\S+)`).FindStringSubmatch(id); m != nil {
+					f.Hostname = m[1]
+				}
+			}
+			identified = true
+		}
+	}
+	if !identified {
 		f.Platform = "unknown-network"
 		f.Extra["warning"] = "device type not recognised; use --profile to pick one"
 	}
@@ -175,6 +212,7 @@ func Fingerprint(ctx context.Context, conn *Conn, pager, enable string) (*model.
 		if i := strings.LastIndex(f.Hostname, "@"); i >= 0 {
 			f.Hostname = f.Hostname[i+1:]
 		}
+		f.Hostname = strings.Trim(f.Hostname, "[] ")
 	}
 	f.Vendor = vendorOf(f.Platform)
 	f.ComputeSourceID()
@@ -210,6 +248,14 @@ func vendorOf(p string) string {
 		return "Fortinet"
 	case p == "panos":
 		return "Palo Alto Networks"
+	case p == "arista-eos":
+		return "Arista"
+	case p == "aruba-aoscx":
+		return "HPE Aruba Networking"
+	case p == "netscaler":
+		return "Cloud Software Group (Citrix)"
+	case p == "mikrotik":
+		return "MikroTik"
 	}
 	return ""
 }
@@ -313,6 +359,19 @@ func globQuote(p string) string {
 	return b.String()
 }
 
+// listScript prints "<mtime epoch>\t<size>\t<path>" for every regular file.
+// It prefers GNU find -printf (one process for the whole tree) and falls back
+// to stat (GNU/BusyBox "-c", BSD "-f") or date -r / wc -c per file, so it
+// works on ESXi BusyBox, appliances and BSD-based systems.
+const listScript = `if find / -maxdepth 0 -printf '' >/dev/null 2>&1; then IRC_FP=1; fi
+irc_emit() { m=$(stat -c %%Y "$1" 2>/dev/null || stat -f %%m "$1" 2>/dev/null || date -r "$1" +%%s 2>/dev/null); s=$(stat -c %%s "$1" 2>/dev/null || stat -f %%z "$1" 2>/dev/null || wc -c < "$1" 2>/dev/null); printf '%%s\t%%s\t%%s\n' "$m" "$s" "$1"; }
+for p in %s; do
+  if [ -d "$p" ]; then
+    if [ -n "$IRC_FP" ]; then find "$p" -xdev %s-type f -printf '%%T@\t%%s\t%%p\n' 2>/dev/null
+    else find "$p" -xdev %s-type f 2>/dev/null | while IFS= read -r f; do irc_emit "$f"; done; fi
+  elif [ -f "$p" ]; then irc_emit "$p"; fi
+done`
+
 func (r *Runner) List(ctx context.Context, patterns []string, recursive bool) ([]collect.FileRef, []error) {
 	if !r.Dev.Exec {
 		return nil, []error{fmt.Errorf("file collection needs a shell; this device only has a CLI")}
@@ -326,7 +385,7 @@ func (r *Runner) List(ctx context.Context, patterns []string, recursive bool) ([
 	seen := map[string]bool{}
 	for _, p := range patterns {
 		// -xdev keeps us off /vmfs datastores and network mounts.
-		script := fmt.Sprintf(`for p in %s; do if [ -d "$p" ]; then find "$p" -xdev %s-type f 2>/dev/null; elif [ -f "$p" ]; then echo "$p"; fi; done`, globQuote(p), depth)
+		script := fmt.Sprintf(listScript, globQuote(p), depth, depth)
 		var out, errb bytes.Buffer
 		cctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		_, err := r.Dev.Conn.Exec(cctx, script, &out, &errb)
@@ -336,15 +395,33 @@ func (r *Runner) List(ctx context.Context, patterns []string, recursive bool) ([
 			continue
 		}
 		for _, line := range strings.Split(out.String(), "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" || seen[line] || strings.HasPrefix(line, "/vmfs/") || strings.HasPrefix(line, "/proc/") {
+			ref, ok := parseListLine(line)
+			if !ok || seen[ref.Path] || strings.HasPrefix(ref.Path, "/vmfs/") || strings.HasPrefix(ref.Path, "/proc/") {
 				continue
 			}
-			seen[line] = true
-			refs = append(refs, collect.FileRef{Path: line})
+			seen[ref.Path] = true
+			refs = append(refs, ref)
 		}
 	}
 	return refs, errs
+}
+
+// parseListLine reads "<mtime>\t<size>\t<path>"; mtime may be fractional.
+func parseListLine(line string) (collect.FileRef, bool) {
+	line = strings.TrimRight(line, "\r")
+	parts := strings.SplitN(line, "\t", 3)
+	if len(parts) != 3 || parts[2] == "" {
+		return collect.FileRef{}, false
+	}
+	ref := collect.FileRef{Path: parts[2]}
+	if sec, err := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64); err == nil && sec > 0 {
+		t := time.Unix(int64(sec), int64((sec-float64(int64(sec)))*1e9)).UTC()
+		ref.ModTime = &t
+	}
+	if n, err := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64); err == nil {
+		ref.Size = n
+	}
+	return ref, true
 }
 
 // Open streams a remote file with cat over its own exec channel.
@@ -369,4 +446,25 @@ func (r *Runner) Close() error {
 		r.Dev.Shell.Close()
 	}
 	return r.Dev.Conn.Close()
+}
+
+// DeviceClock reads the device's clock over SSH and returns its offset from
+// this machine's clock (collector minus device: add it to device timestamps to
+// express them in collector time), plus the round-trip time.
+func DeviceClock(ctx context.Context, c *Conn) (offset, rtt time.Duration, err error) {
+	t1 := time.Now()
+	out, err := c.ExecString(ctx, "date -u +%s")
+	t2 := time.Now()
+	if err != nil {
+		return 0, 0, err
+	}
+	sec, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	if err != nil {
+		return 0, 0, fmt.Errorf("unexpected date output %q", strings.TrimSpace(out))
+	}
+	rtt = t2.Sub(t1)
+	mid := t1.Add(rtt / 2)
+	// date prints whole seconds: compare against the middle of that second.
+	offset = mid.Sub(time.Unix(sec, 5e8))
+	return offset, rtt, nil
 }

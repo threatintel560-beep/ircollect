@@ -5,13 +5,13 @@ import (
 	"bufio"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"net"
 	"os"
 	"os/exec"
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -110,13 +110,19 @@ func EncodePS(script string) string {
 	return base64.StdEncoding.EncodeToString(b)
 }
 
+// winScript runs on every Windows PowerShell from 2.0 (Windows 7 / 2008 R2
+// out of the box) to 5.1: WMI instead of CIM, plain key=value output instead
+// of ConvertTo-Json.
 const winScript = `$ErrorActionPreference='SilentlyContinue'
-$cs=Get-CimInstance Win32_ComputerSystem; $os=Get-CimInstance Win32_OperatingSystem
-$p=Get-CimInstance Win32_ComputerSystemProduct; $b=Get-CimInstance Win32_BIOS
+$cs=Get-WmiObject Win32_ComputerSystem; $os=Get-WmiObject Win32_OperatingSystem
+$p=Get-WmiObject Win32_ComputerSystemProduct; $b=Get-WmiObject Win32_BIOS
 $mg=(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Cryptography' -Name MachineGuid).MachineGuid
-$svc=@{}; foreach($n in 'NTDS','W3SVC','MSExchangeIS','MSSQLSERVER','vmms','DNS','CertSvc','adfssrv','Sysmon','Sysmon64','TermService','MSExchangeFrontEndTransport'){ $s=Get-Service -Name $n; if($s){$svc[$n]=$s.Status.ToString()} }
+$svc=@(); foreach($n in 'NTDS','W3SVC','MSExchangeIS','MSSQLSERVER','vmms','DNS','CertSvc','adfssrv','Sysmon','Sysmon64','TermService','MSExchangeFrontEndTransport'){ if(Get-Service -Name $n -ErrorAction SilentlyContinue){$svc+=$n} }
 $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-[pscustomobject]@{Hostname=$env:COMPUTERNAME;Domain=$cs.Domain;PartOfDomain=$cs.PartOfDomain;DomainRole=$cs.DomainRole;Manufacturer=$cs.Manufacturer;Model=$cs.Model;OS=$os.Caption;Version=$os.Version;ProductType=$os.ProductType;UUID=$p.UUID;Serial=$b.SerialNumber;MachineGuid=$mg;Services=$svc;IsAdmin=$admin;ExchangePath=$env:ExchangeInstallPath} | ConvertTo-Json -Compress`
+"Hostname=$env:COMPUTERNAME"; "Domain=$($cs.Domain)"; "PartOfDomain=$($cs.PartOfDomain)"; "DomainRole=$($cs.DomainRole)"
+"Manufacturer=$($cs.Manufacturer)"; "Model=$($cs.Model)"; "OS=$($os.Caption)"; "Version=$($os.Version)"; "ProductType=$($os.ProductType)"
+"UUID=$($p.UUID)"; "Serial=$($b.SerialNumber)"; "MachineGuid=$mg"; "Services=$($svc -join ',')"; "IsAdmin=$admin"
+"ExchangePath=$env:ExchangeInstallPath"; "PSVersion=$($PSVersionTable.PSVersion)"`
 
 type winInfo struct {
 	Hostname     string
@@ -131,25 +137,136 @@ type winInfo struct {
 	UUID         string
 	Serial       string
 	MachineGuid  string
-	Services     map[string]string
+	Services     []string
 	IsAdmin      bool
 	ExchangePath string
+	PSVersion    string
+	Method       string
+}
+
+// parseKV reads key=value lines (PowerShell output or wmic /value).
+func parseKV(out string) map[string]string {
+	m := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && k != "" {
+			if _, seen := m[k]; !seen || m[k] == "" {
+				m[k] = strings.TrimSpace(v)
+			}
+		}
+	}
+	return m
+}
+
+func winInfoFrom(m map[string]string) *winInfo {
+	atoi := func(s string) int { n, _ := strconv.Atoi(strings.TrimSpace(s)); return n }
+	w := &winInfo{Hostname: m["Hostname"], Domain: m["Domain"], PartOfDomain: strings.EqualFold(m["PartOfDomain"], "true"),
+		DomainRole: atoi(m["DomainRole"]), Manufacturer: m["Manufacturer"], Model: m["Model"], OS: m["OS"], Version: m["Version"],
+		ProductType: atoi(m["ProductType"]), UUID: m["UUID"], Serial: m["Serial"], MachineGuid: m["MachineGuid"],
+		IsAdmin: strings.EqualFold(m["IsAdmin"], "true"), ExchangePath: m["ExchangePath"], PSVersion: m["PSVersion"]}
+	for _, s := range strings.Split(m["Services"], ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			w.Services = append(w.Services, s)
+		}
+	}
+	return w
 }
 
 func windows(f *model.Fingerprint) {
 	f.Platform = "windows"
 	f.AddTag("windows")
 	out, err := run(60*time.Second, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", EncodePS(winScript))
-	if err != nil && out == "" {
-		f.Extra = map[string]string{"fingerprint_error": "powershell query failed: " + err.Error()}
+	m := parseKV(out)
+	if m["Hostname"] != "" && m["Version"] != "" {
+		w := winInfoFrom(m)
+		w.Method = "powershell"
+		applyWindows(f, w)
 		return
 	}
-	var w winInfo
-	if err := json.Unmarshal([]byte(out), &w); err != nil {
-		f.Extra = map[string]string{"fingerprint_error": "parse: " + err.Error()}
+	// PowerShell missing, blocked by policy, or broken: fall back to wmic and reg.
+	w := windowsWMIC()
+	if w == nil {
+		msg := "powershell and wmic queries failed"
+		if err != nil {
+			msg += ": " + err.Error()
+		}
+		f.Extra = map[string]string{"fingerprint_error": msg}
 		return
 	}
-	applyWindows(f, &w)
+	applyWindows(f, w)
+}
+
+func windowsWMIC() *winInfo {
+	m := map[string]string{}
+	for _, q := range [][]string{
+		{"computersystem", "get", "Domain,PartOfDomain,DomainRole,Manufacturer,Model", "/value"},
+		{"os", "get", "Caption,Version,ProductType", "/value"},
+		{"csproduct", "get", "UUID", "/value"},
+		{"bios", "get", "SerialNumber", "/value"},
+	} {
+		out, _ := run(30*time.Second, "wmic", q...)
+		for k, v := range parseKV(strings.ReplaceAll(out, "\r", "")) {
+			m[k] = v
+		}
+	}
+	if m["Version"] == "" {
+		return nil
+	}
+	m["OS"], m["Serial"] = m["Caption"], m["SerialNumber"]
+	m["Hostname"] = os.Getenv("COMPUTERNAME")
+	m["ExchangePath"] = os.Getenv("ExchangeInstallPath")
+	if out, err := run(15*time.Second, "reg", "query", `HKLM\SOFTWARE\Microsoft\Cryptography`, "/v", "MachineGuid"); err == nil {
+		if fs := strings.Fields(out); len(fs) > 0 {
+			m["MachineGuid"] = fs[len(fs)-1]
+		}
+	}
+	if _, err := run(15*time.Second, "net", "session"); err == nil {
+		m["IsAdmin"] = "true"
+	}
+	var svcs []string
+	for _, n := range []string{"NTDS", "W3SVC", "MSExchangeIS", "MSSQLSERVER", "vmms", "DNS", "CertSvc", "adfssrv", "Sysmon", "Sysmon64", "TermService", "MSExchangeFrontEndTransport"} {
+		if _, err := run(10*time.Second, "sc", "query", n); err == nil {
+			svcs = append(svcs, n)
+		}
+	}
+	m["Services"] = strings.Join(svcs, ",")
+	w := winInfoFrom(m)
+	w.Method = "wmic"
+	return w
+}
+
+// windowsGeneration tags hosts whose tooling differs: NT 6.1 and older
+// (Windows 7 / 2008 R2 and before) lack the NetTCPIP and Defender cmdlets;
+// PowerShell before 5.1 lacks Get-LocalUser and (before 4) Get-FileHash;
+// PowerShell 2 lacks CIM and JSON.
+func windowsGeneration(f *model.Fingerprint, w *winInfo) {
+	major, minor := verPair(w.Version)
+	if major < 6 || (major == 6 && minor < 2) {
+		f.AddTag("windows-legacy")
+	}
+	if w.PSVersion == "" {
+		f.AddTag("ps-legacy")
+		f.AddTag("ps2")
+		f.AddTag("no-powershell")
+		return
+	}
+	pmaj, pmin := verPair(w.PSVersion)
+	if pmaj < 5 || (pmaj == 5 && pmin < 1) {
+		f.AddTag("ps-legacy")
+	}
+	if pmaj < 3 {
+		f.AddTag("ps2")
+	}
+}
+
+func verPair(v string) (int, int) {
+	parts := strings.SplitN(v, ".", 3)
+	a, _ := strconv.Atoi(parts[0])
+	b := 0
+	if len(parts) > 1 {
+		b, _ = strconv.Atoi(parts[1])
+	}
+	return a, b
 }
 
 func applyWindows(f *model.Fingerprint, w *winInfo) {
@@ -179,10 +296,18 @@ func applyWindows(f *model.Fingerprint, w *winInfo) {
 		"DNS": "dns-server", "CertSvc": "adcs", "adfssrv": "adfs", "Sysmon": "sysmon",
 		"Sysmon64": "sysmon", "TermService": "rdp",
 	}
-	for svc := range w.Services {
+	for _, svc := range w.Services {
 		f.AddTag(tagFor[svc])
 	}
 	f.SetVar("exchange_path", strings.TrimRight(w.ExchangePath, `\`))
+	windowsGeneration(f, w)
+	if f.Extra == nil {
+		f.Extra = map[string]string{}
+	}
+	f.Extra["fingerprint_method"] = w.Method
+	if w.PSVersion != "" {
+		f.Extra["powershell_version"] = w.PSVersion
+	}
 }
 
 func darwin(f *model.Fingerprint) {

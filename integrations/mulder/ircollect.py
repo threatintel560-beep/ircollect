@@ -71,6 +71,13 @@ def _host_of(index: dict[str, Any], source_id: str) -> str:
     return _slug(source_id)
 
 
+def _clock_offset(index: dict[str, Any], source_id: str) -> float:
+    for s in index.get("sources", []):
+        if s.get("source_id") == source_id:
+            return float(s.get("clock_offset_seconds") or 0)
+    return 0.0
+
+
 def _files(index: dict[str, Any], kinds: set[str], source_folder: str | None) -> list[dict[str, Any]]:
     out = []
     for f in index.get("files", []):
@@ -140,6 +147,8 @@ def ircollect_sources() -> dict[str, object]:
                 "roles": fp.get("tags", []),
                 "ips": fp.get("ips", []),
                 "timezone": fp.get("timezone"),
+                "clock_offset_seconds": s.get("clock_offset_seconds", 0),
+                "clock_basis": s.get("clock_basis"),
                 "packages": s.get("packages", []),
                 "acquisitions": s.get("acquisitions", []),
                 "threat_scan": s.get("findings"),
@@ -264,6 +273,9 @@ def index_ircollect_text(
             header = f"=== FILE {f['path']} sha256={f.get('sha256', '')}"
             if f.get("orig_path"):
                 header += f" original={f['orig_path']}"
+            off = _clock_offset(index, f["source_id"])
+            if abs(off) >= 1:
+                header += f" clock_offset_s={off:+.0f} (add to this system's timestamps)"
             if truncated:
                 header += f" (first {max_mb_per_file} MB)"
             parts.append(header + "\n" + text.rstrip("\n"))

@@ -1,0 +1,148 @@
+id: okta
+name: Okta organisation
+description: Native Okta API collection (no extra tools). Create a read-only admin API token and put it in OKTA_API_TOKEN.
+kind: cloud
+match: [okta]
+notes:
+  - The System Log keeps 90 days. Collect it on day one; rate limits make large orgs slow.
+  - "The token is read from OKTA_API_TOKEN at run time and is not stored in the package. Revoke it when the case is closed."
+  - Per-user MFA factors are not collected here (one call per user); pull them for the users of interest separately.
+categories:
+
+  - id: system_log
+    name: System Log
+    description: Every authentication, admin and policy event since the start date (or --since)
+    default: true
+    items:
+      - id: logs
+        name: System Log events
+        type: http
+        url: '{var:okta_org}/api/v1/logs?since={start_iso}&limit=1000&sortOrder=ASCENDING'
+        auth_env: OKTA_API_TOKEN
+        auth_scheme: SSWS
+        timeout: 14400
+        out: system-log.jsonl
+
+  - id: identities
+    name: Users, groups and admins
+    description: User inventory, groups, admin role holders
+    default: true
+    items:
+      - id: users
+        name: Users
+        type: http
+        url: '{var:okta_org}/api/v1/users?limit=200'
+        auth_env: OKTA_API_TOKEN
+        auth_scheme: SSWS
+        out: users.jsonl
+      - id: groups
+        name: Groups
+        type: http
+        url: '{var:okta_org}/api/v1/groups?limit=200'
+        auth_env: OKTA_API_TOKEN
+        auth_scheme: SSWS
+        out: groups.jsonl
+      - id: admins
+        name: Users holding admin roles
+        type: http
+        url: '{var:okta_org}/api/v1/iam/assignees/users?limit=200'
+        auth_env: OKTA_API_TOKEN
+        auth_scheme: SSWS
+        out: admin-users.jsonl
+      - id: api_tokens
+        name: API token metadata
+        type: http
+        url: '{var:okta_org}/api/v1/api-tokens'
+        auth_env: OKTA_API_TOKEN
+        auth_scheme: SSWS
+        out: api-tokens.jsonl
+
+  - id: configuration
+    name: Applications, IdPs and policies
+    description: "Places attackers add access: apps, identity providers, sign-on and MFA policies, network zones, hooks, trusted origins"
+    default: true
+    items:
+      - id: apps
+        name: Applications
+        type: http
+        url: '{var:okta_org}/api/v1/apps?limit=200'
+        auth_env: OKTA_API_TOKEN
+        auth_scheme: SSWS
+        out: apps.jsonl
+      - id: idps
+        name: Identity providers (inbound federation)
+        type: http
+        url: '{var:okta_org}/api/v1/idps'
+        auth_env: OKTA_API_TOKEN
+        auth_scheme: SSWS
+        out: idps.jsonl
+      - id: authz_servers
+        name: Authorization servers
+        type: http
+        url: '{var:okta_org}/api/v1/authorizationServers'
+        auth_env: OKTA_API_TOKEN
+        auth_scheme: SSWS
+        out: authorization-servers.jsonl
+      - id: policy_signon
+        name: Global session policies
+        type: http
+        url: '{var:okta_org}/api/v1/policies?type=OKTA_SIGN_ON'
+        auth_env: OKTA_API_TOKEN
+        auth_scheme: SSWS
+        out: policies-sign-on.jsonl
+      - id: policy_access
+        name: Authentication (app sign-on) policies
+        type: http
+        url: '{var:okta_org}/api/v1/policies?type=ACCESS_POLICY'
+        auth_env: OKTA_API_TOKEN
+        auth_scheme: SSWS
+        out: policies-access.jsonl
+      - id: policy_mfa
+        name: Authenticator enrollment policies
+        type: http
+        url: '{var:okta_org}/api/v1/policies?type=MFA_ENROLL'
+        auth_env: OKTA_API_TOKEN
+        auth_scheme: SSWS
+        out: policies-mfa-enroll.jsonl
+      - id: policy_password
+        name: Password policies
+        type: http
+        url: '{var:okta_org}/api/v1/policies?type=PASSWORD'
+        auth_env: OKTA_API_TOKEN
+        auth_scheme: SSWS
+        out: policies-password.jsonl
+      - id: zones
+        name: Network zones
+        type: http
+        url: '{var:okta_org}/api/v1/zones'
+        auth_env: OKTA_API_TOKEN
+        auth_scheme: SSWS
+        out: zones.jsonl
+      - id: event_hooks
+        name: Event hooks
+        type: http
+        url: '{var:okta_org}/api/v1/eventHooks'
+        auth_env: OKTA_API_TOKEN
+        auth_scheme: SSWS
+        out: event-hooks.jsonl
+      - id: inline_hooks
+        name: Inline hooks
+        type: http
+        url: '{var:okta_org}/api/v1/inlineHooks'
+        auth_env: OKTA_API_TOKEN
+        auth_scheme: SSWS
+        out: inline-hooks.jsonl
+      - id: trusted_origins
+        name: Trusted origins
+        type: http
+        url: '{var:okta_org}/api/v1/trustedOrigins'
+        auth_env: OKTA_API_TOKEN
+        auth_scheme: SSWS
+        out: trusted-origins.jsonl
+      - id: authenticators
+        name: Authenticators
+        type: http
+        url: '{var:okta_org}/api/v1/authenticators'
+        auth_env: OKTA_API_TOKEN
+        auth_scheme: SSWS
+        out: authenticators.jsonl

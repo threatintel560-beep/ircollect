@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"ircollect/internal/acquire"
+	"ircollect/internal/clock"
 	"ircollect/internal/collect"
 	"ircollect/internal/fingerprint"
 	"ircollect/internal/model"
@@ -52,6 +53,7 @@ type Options struct {
 	UIToken            string // default random
 	NoBrowser          bool
 	Exclude            []string
+	EncryptTo          []string // lab age public keys
 }
 
 // App is the GUI state for one collection.
@@ -77,6 +79,7 @@ type App struct {
 
 	estimates map[string]estimate
 
+	clock    []model.ClockCheck
 	disks    []acquire.Disk
 	disksErr string
 	acqs     []acqView
@@ -87,8 +90,9 @@ type App struct {
 	push    *transport.PushResult
 	pushErr string
 
-	srv *http.Server
-	url string
+	srv       *http.Server
+	url       string
+	hostToken string
 }
 
 type estimate struct {
@@ -167,6 +171,7 @@ func Run(opt Options) error {
 	api("/api/acquire/memory", a.apiAcquireMemory)
 	api("/api/acquire/pcap", a.apiAcquirePcap)
 	api("/api/acquire/refresh", a.apiAcquireRefresh)
+	api("/api/clock", a.apiClock)
 	api("/api/quit", a.apiQuit)
 	a.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 
@@ -450,6 +455,7 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) (any, error) {
 		"result":     res,
 		"push":       a.push,
 		"acquire":    a.acquireState(),
+		"clock":      a.clock,
 		"push_error": a.pushErr,
 		"log_lines":  len(a.logs),
 	}, nil
@@ -512,7 +518,11 @@ func (a *App) apiConfig(w http.ResponseWriter, r *http.Request) (any, error) {
 }
 
 func (a *App) pushOpts() transport.PushOptions {
-	return transport.PushOptions{Server: a.opt.Server, Token: a.opt.Token, Pin: a.opt.Pin, Insecure: a.opt.Insecure,
+	tok := a.opt.Token
+	if a.hostToken != "" {
+		tok = a.hostToken
+	}
+	return transport.PushOptions{Server: a.opt.Server, Token: tok, Pin: a.opt.Pin, Insecure: a.opt.Insecure,
 		Log: func(f string, x ...any) { a.logf(f, x...) }}
 }
 
@@ -523,10 +533,24 @@ func (a *App) apiTestServer(w http.ResponseWriter, r *http.Request) (any, error)
 	if o.Server == "" {
 		return nil, errors.New("no case server set")
 	}
-	if err := transport.Ping(o); err != nil {
+	off, rtt, err := transport.PingClock(o)
+	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"ok": true, "message": "Case server reachable, certificate pin and token accepted."}, nil
+	a.mu.Lock()
+	a.clock = append(a.clock, clock.Check("case-server", o.Server, off, rtt))
+	a.mu.Unlock()
+	msg := "Case server reachable, certificate pin and token accepted."
+	if tok, err := transport.Enroll(o, a.fp.SourceID, a.fp.Hostname); err == nil {
+		a.mu.Lock()
+		a.hostToken = tok
+		a.mu.Unlock()
+		msg += " Enrolled: uploads use a token bound to this machine."
+	}
+	if len(a.opt.EncryptTo) > 0 {
+		msg += fmt.Sprintf(" Packages are encrypted to %d lab key(s).", len(a.opt.EncryptTo))
+	}
+	return map[string]any{"ok": true, "message": msg}, nil
 }
 
 func (a *App) apiSelection(w http.ResponseWriter, r *http.Request) (any, error) {
@@ -621,7 +645,7 @@ func (a *App) apiUserFind(w http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, err
 	}
 	return map[string]bool{"started": true}, a.startJob("finding user files", func(ctx context.Context) error {
-		entries, err := userfiles.Inventory(ctx, userfiles.Options{Roots: in.Roots, Days: in.Days, MaxSizeMB: in.MaxSizeMB,
+		entries, err := userfiles.Inventory(ctx, userfiles.Options{Roots: in.Roots, Days: in.Days, MaxSizeMB: in.MaxSizeMB, UseMFT: a.fp.IsAdmin,
 			Exclude: a.excludes(), Progress: func(m string) { a.logf("user files: %s", m) }})
 		a.mu.Lock()
 		a.userEntries = entries
@@ -818,7 +842,7 @@ func (a *App) apiCollect(w http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	s := &collect.Session{Source: a.fp, Selected: sel, Mode: "local", Case: a.opt.Case, Operator: a.opt.Operator,
 		OutRoot: a.opt.Out, ToolsDir: a.opt.Tools, Days: a.opt.Days, ExtraFiles: extra, PreScan: a.scanRes,
-		UserInventory: a.userEntries, IOCs: a.iocs, YaraBin: a.yaraBin, YaraRules: a.yaraRules, Exclude: a.excludes(),
+		UserInventory: a.userEntries, Clock: a.clock, EncryptTo: a.opt.EncryptTo, IOCs: a.iocs, YaraBin: a.yaraBin, YaraRules: a.yaraRules, Exclude: a.excludes(),
 		ItemFilter: func(k string) bool { return !off[k] }, Console: logWriter{a},
 		Notes: []string{"collected with the ircollect GUI; categories, items and files chosen by the operator"}}
 	a.result, a.push, a.pushErr = nil, nil, ""
@@ -855,7 +879,8 @@ func (a *App) apiPush(w http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	return map[string]bool{"started": true}, a.startJob("upload", func(ctx context.Context) error {
 		a.logf("uploading %s to %s ...", filepath.Base(res.ZipPath), o.Server)
-		pr, err := transport.Push(res.ZipPath, transport.PushMeta{Case: caseID, SourceID: src.SourceID, Hostname: src.Hostname, SHA256: res.SHA256}, o)
+		pr, err := transport.Push(res.ZipPath, transport.PushMeta{Case: caseID, SourceID: src.SourceID, Hostname: src.Hostname,
+			Platform: src.Platform, SHA256: res.SHA256, Collected: res.Manifest.Started}, o)
 		a.mu.Lock()
 		a.push = pr
 		if err != nil {
@@ -917,4 +942,62 @@ func HasDesktop() bool {
 	default:
 		return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
 	}
+}
+
+// apiClock measures the clock against the case server or an NTP server, or
+// records a reference time the operator read from a trusted clock.
+func (a *App) apiClock(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Method      string `json:"method"` // server | ntp | manual
+		NTP         string `json:"ntp"`
+		TrustedTime string `json:"trusted_time"` // "2006-01-02T15:04" in this machine's time zone, or RFC 3339
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	readAt := time.Now()
+	var ck model.ClockCheck
+	switch in.Method {
+	case "server":
+		a.mu.Lock()
+		o := a.pushOpts()
+		a.mu.Unlock()
+		if o.Server == "" {
+			return nil, errors.New("no case server set (step 1)")
+		}
+		off, rtt, err := transport.PingClock(o)
+		if err != nil {
+			return nil, err
+		}
+		ck = clock.Check("case-server", o.Server, off, rtt)
+	case "ntp":
+		host := strings.TrimSpace(in.NTP)
+		if host == "" || strings.ContainsAny(host, " /\\") {
+			return nil, errors.New("enter an NTP server name or address")
+		}
+		off, rtt, err := clock.SNTP(host, 5*time.Second)
+		if err != nil {
+			return nil, fmt.Errorf("NTP %s: %v", host, err)
+		}
+		ck = clock.Check("ntp", host, off, rtt)
+	case "manual":
+		t, err := time.Parse(time.RFC3339, in.TrustedTime)
+		if err != nil {
+			t, err = time.ParseInLocation("2006-01-02T15:04:05", in.TrustedTime, time.Local)
+		}
+		if err != nil {
+			t, err = time.ParseInLocation("2006-01-02T15:04", in.TrustedTime, time.Local)
+		}
+		if err != nil {
+			return nil, errors.New("enter the date and time shown on a trusted clock")
+		}
+		ck = clock.Manual(t, readAt, "operator-entered trusted time")
+	default:
+		return nil, errors.New("unknown method")
+	}
+	a.mu.Lock()
+	a.clock = append(a.clock, ck)
+	a.mu.Unlock()
+	a.logf("clock check (%s %s): offset %+.3f s %s", ck.Method, ck.Reference, ck.OffsetSeconds, ck.Warning)
+	return ck, nil
 }

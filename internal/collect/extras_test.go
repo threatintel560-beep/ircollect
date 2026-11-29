@@ -35,7 +35,7 @@ func (s *slowReader) Read(p []byte) (int, error) {
 	if len(s.b) == 0 {
 		return 0, io.EOF
 	}
-	n := copy(p[:min(len(p), 7)], s.b)
+	n := copy(p[:minInt(len(p), 7)], s.b)
 	s.b = s.b[n:]
 	return n, nil
 }
@@ -122,4 +122,11 @@ func TestSessionExtrasAndC2(t *testing.T) {
 	if !sawC2 {
 		t.Fatal("C2 sweep results missing from package")
 	}
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }

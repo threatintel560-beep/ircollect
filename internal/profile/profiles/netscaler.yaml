@@ -1,0 +1,157 @@
+id: "netscaler"
+name: "NetScaler ADC / Gateway (Citrix ADC)"
+description: "Load balancers and SSL-VPN gateways. Read-only CLI show commands and read-only FreeBSD shell inspection for web shells and persistence."
+kind: "network"
+match: ["netscaler"]
+session: "interactive"
+setup: ["set cli mode -page OFF"]
+notes:
+  - "Written from vendor documentation and not yet run against a live device: check the first collection and report commands that fail on your release."
+  - "Log in as nsroot or a superuser: the shell commands need it."
+  - "Known web-shell and persistence locations from recent NetScaler exploitation (/var/netscaler/logon, /netscaler/ns_gui, /var/vpn, /var/tmp) are listed and hashed; compare them with a clean image of the same build."
+  - "Run the vendor or Mandiant NetScaler IOC scanner as well if you have it."
+  - "Large logs are tailed (most recent lines) to keep the session responsive; copy /var/log and /var/nslog with scp if you need everything."
+categories:
+
+  - id: identity
+    name: "Identity and build"
+    description: "Build, hardware, HA state, licences"
+    default: true
+    items:
+      - id: show_ns_version
+        name: "show ns version"
+        type: command
+        cmd: "show ns version"
+      - id: show_ns_hardware
+        name: "show ns hardware"
+        type: command
+        cmd: "show ns hardware"
+      - id: show_ha_node
+        name: "show ha node"
+        type: command
+        cmd: "show ha node"
+      - id: show_ns_license
+        name: "show ns license"
+        type: command
+        cmd: "show ns license"
+      - id: show_ns_feature
+        name: "show ns feature"
+        type: command
+        cmd: "show ns feature"
+
+  - id: config
+    name: "Configuration"
+    description: "Running and saved configuration"
+    default: true
+    items:
+      - id: show_ns_runningconfig
+        name: "show ns runningConfig"
+        type: command
+        cmd: "show ns runningConfig"
+        timeout: 600
+      - id: show_ns_ns_conf
+        name: "show ns ns.conf"
+        type: command
+        cmd: "show ns ns.conf"
+
+  - id: access
+    name: "Users, sessions and gateways"
+    description: "Local users, admin and VPN sessions, gateways"
+    default: true
+    items:
+      - id: show_system_user
+        name: "show system user"
+        type: command
+        cmd: "show system user"
+      - id: show_system_session
+        name: "show system session"
+        type: command
+        cmd: "show system session"
+      - id: show_aaa_session
+        name: "show aaa session"
+        type: command
+        cmd: "show aaa session"
+      - id: show_vpn_vserver
+        name: "show vpn vserver"
+        type: command
+        cmd: "show vpn vserver"
+      - id: show_authentication_vserver
+        name: "show authentication vserver"
+        type: command
+        cmd: "show authentication vserver"
+      - id: show_ns_ip
+        name: "show ns ip"
+        type: command
+        cmd: "show ns ip"
+
+  - id: webshells
+    name: "Web shells and dropped files (shell, read-only)"
+    description: "Listings and hashes of the directories attackers write to"
+    default: true
+    items:
+      - id: recently_changed_files_in_web_and_temp_p
+        name: "Recently changed files in web and temp paths"
+        type: command
+        cmd: "shell find /var/netscaler/logon /netscaler/ns_gui /var/vpn /var/tmp /tmp /var/nstmp -type f -mtime -90 -exec ls -la {} +"
+        timeout: 600
+      - id: hashes_of_every_file_in_web_paths
+        name: "Hashes of every file in web paths"
+        type: command
+        cmd: "shell find /var/netscaler/logon /netscaler/ns_gui /var/vpn -type f -exec sha256 {} +"
+        timeout: 900
+      - id: set_uid_files
+        name: "Set-UID files"
+        type: command
+        cmd: "shell find / -xdev -perm -4000 -type f -exec ls -la {} +"
+        timeout: 600
+      - id: cron_jobs
+        name: "Cron jobs"
+        type: command
+        cmd: "shell cat /etc/crontab; crontab -l; ls -la /var/cron/tabs"
+      - id: processes
+        name: "Processes"
+        type: command
+        cmd: "shell ps auxww"
+      - id: network_connections
+        name: "Network connections"
+        type: command
+        cmd: "shell netstat -an"
+      - id: login_history
+        name: "Login history"
+        type: command
+        cmd: "shell last -n 500"
+
+  - id: logs
+    name: "Logs (most recent lines)"
+    description: "Shell history log, ns.log, HTTP error and access logs, nsvpn log"
+    default: true
+    items:
+      - id: bash_log
+        name: "bash.log"
+        type: command
+        cmd: "shell tail -n 50000 /var/log/bash.log"
+        timeout: 600
+      - id: ns_log
+        name: "ns.log"
+        type: command
+        cmd: "shell tail -n 100000 /var/log/ns.log"
+        timeout: 900
+      - id: httperror_log
+        name: "httperror.log"
+        type: command
+        cmd: "shell tail -n 50000 /var/log/httperror.log"
+        timeout: 600
+      - id: httpaccess_log
+        name: "httpaccess.log"
+        type: command
+        cmd: "shell tail -n 100000 /var/log/httpaccess.log"
+        timeout: 900
+      - id: sh_log_and_notice_log
+        name: "sh.log and notice.log"
+        type: command
+        cmd: "shell tail -n 20000 /var/log/sh.log /var/log/notice.log"
+        timeout: 600
+      - id: log_file_listing
+        name: "Log file listing"
+        type: command
+        cmd: "shell ls -laR /var/log /var/nslog"

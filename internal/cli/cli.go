@@ -20,6 +20,7 @@ import (
 	"golang.org/x/term"
 
 	"ircollect/internal/acquire"
+	"ircollect/internal/clock"
 	"ircollect/internal/cloud"
 	"ircollect/internal/collect"
 	"ircollect/internal/fingerprint"
@@ -29,6 +30,7 @@ import (
 	"ircollect/internal/profile"
 	"ircollect/internal/remote"
 	"ircollect/internal/scan"
+	"ircollect/internal/seal"
 	"ircollect/internal/transport"
 )
 
@@ -69,7 +71,7 @@ func runGUI(args []string) error {
 	}
 	return gui.Run(gui.Options{Case: c.cfg.Case, Operator: c.cfg.Operator, Server: c.cfg.Server, Token: c.cfg.Token, Pin: c.cfg.Pin,
 		Insecure: c.cfg.Insecure, Out: c.cfg.Out, Tools: c.cfg.Tools, Rules: c.cfg.Rules, ProfilesDir: c.cfg.ProfilesDir,
-		ConfigPath: c.configPath, Days: days, Listen: *listen, UIToken: *uiToken, NoBrowser: *noBrowser})
+		ConfigPath: c.configPath, Days: days, Listen: *listen, UIToken: *uiToken, NoBrowser: *noBrowser, EncryptTo: c.encryptKeys()})
 }
 
 func flagSet(fs *flag.FlagSet, name string) bool {
@@ -109,6 +111,10 @@ Usage:
   ircollect acquire list|disk|memory|pcap  Disk images, memory dumps, packet captures
   ircollect mulder-prep <store|zip|acq>... Build a Mulder evidence folder from verified evidence
   ircollect decode <file.ircq> <out> Restore a neutralised (possibly malicious) file in the lab
+  ircollect keygen [--out FILE]      Create the lab key pair for encrypted packages
+  ircollect decrypt --identity F <package.zip.age>...  Open sealed packages in the lab
+  ircollect fleet [flags]            Show which hosts have reported in (fleet mode)
+  ircollect revoke --store DIR <source-id>  Block a host's upload tokens
   ircollect fingerprint              Show how this machine is identified, without collecting
   ircollect profiles [--all]         List what can be collected
   ircollect version
@@ -120,16 +126,17 @@ for its flags.
 
 // Config is read from ircollect.json beside the executable or --config.
 type Config struct {
-	Case        string `json:"case"`
-	Operator    string `json:"operator"`
-	Server      string `json:"server"`
-	Token       string `json:"token"`
-	Pin         string `json:"pin"`
-	Insecure    bool   `json:"insecure"`
-	Out         string `json:"out"`
-	Tools       string `json:"tools"`
-	ProfilesDir string `json:"profiles_dir"`
-	Rules       string `json:"rules"`
+	Case        string   `json:"case"`
+	Operator    string   `json:"operator"`
+	Server      string   `json:"server"`
+	Token       string   `json:"token"`
+	Pin         string   `json:"pin"`
+	Insecure    bool     `json:"insecure"`
+	Out         string   `json:"out"`
+	Tools       string   `json:"tools"`
+	ProfilesDir string   `json:"profiles_dir"`
+	Rules       string   `json:"rules"`
+	EncryptTo   []string `json:"encrypt_to"`
 }
 
 type common struct {
@@ -145,6 +152,13 @@ type common struct {
 	forced      string
 	yes         bool
 	days        int
+	ntp         string
+	trustedTime string
+	encryptTo   string
+	since       string
+	fleet       bool
+	hostToken   string
+	addPlan     []string
 }
 
 func exeDir() string {
@@ -179,6 +193,11 @@ func (c *common) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.forced, "profile", "", "use these profile IDs instead of auto-detection (comma-separated)")
 	fs.BoolVar(&c.yes, "yes", false, "do not ask for confirmation")
 	fs.IntVar(&c.days, "days", 90, "how far back to collect logs where a time range applies")
+	fs.StringVar(&c.encryptTo, "encrypt-to", "", "lab public key(s) (age1...) to encrypt packages to, comma-separated (see 'ircollect keygen')")
+	fs.StringVar(&c.since, "since", "", "incremental: skip log files unchanged since this time (RFC 3339, a duration like 72h, or 'last')")
+	fs.BoolVar(&c.fleet, "fleet", false, "fleet mode: take the collection plan from the case server and report progress to its dashboard")
+	fs.StringVar(&c.ntp, "ntp", "", "also check this machine's clock against an NTP server (e.g. the client's domain controller)")
+	fs.StringVar(&c.trustedTime, "trusted-time", "", "the correct current time read from a trusted clock, RFC 3339 (e.g. 2026-11-29T10:15:00+05:30)")
 }
 
 // finalize merges the config file under the flags and fills defaults.
@@ -210,6 +229,9 @@ func (c *common) finalize(fs *flag.FlagSet) error {
 	merge("out", &c.cfg.Out, file.Out)
 	merge("tools", &c.cfg.Tools, file.Tools)
 	merge("profiles-dir", &c.cfg.ProfilesDir, file.ProfilesDir)
+	if !set["encrypt-to"] && len(file.EncryptTo) > 0 {
+		c.cfg.EncryptTo = file.EncryptTo
+	}
 	if !set["insecure"] && file.Insecure {
 		c.cfg.Insecure = true
 	}
@@ -243,7 +265,11 @@ func (c *common) finalize(fs *flag.FlagSet) error {
 }
 
 func (c *common) pushOpts() transport.PushOptions {
-	return transport.PushOptions{Server: c.cfg.Server, Token: c.cfg.Token, Pin: c.cfg.Pin, Insecure: c.cfg.Insecure,
+	tok := c.cfg.Token
+	if c.hostToken != "" {
+		tok = c.hostToken
+	}
+	return transport.PushOptions{Server: c.cfg.Server, Token: tok, Pin: c.cfg.Pin, Insecure: c.cfg.Insecure,
 		Log: func(f string, a ...any) { fmt.Printf("  "+f+"\n", a...) }}
 }
 
@@ -279,9 +305,15 @@ func askSecret(prompt string) string {
 // Run is the program entry point.
 func Run(args []string) int {
 	cmd := "collect"
-	if len(args) == 0 && gui.HasDesktop() {
+	if len(args) == 0 && gui.HasDesktop() && !model.LegacyBuild {
 		// Double-clicked on a desktop: open the point-and-click interface.
 		cmd = "gui"
+	}
+	if len(args) == 0 && model.LegacyBuild {
+		// Old Windows usually has only Internet Explorer, which cannot run the
+		// GUI page: use the text menu. 'ircollect gui' still works with a
+		// modern browser installed.
+		fmt.Println("Legacy Windows build: using the text menu ('ircollect gui' opens the browser interface if a modern browser is installed).")
 	}
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		cmd, args = args[0], args[1:]
@@ -308,6 +340,14 @@ func Run(args []string) int {
 		return runVerify(args)
 	case "acquire":
 		err = runAcquire(args)
+	case "keygen":
+		err = runKeygen(args)
+	case "decrypt":
+		err = runDecrypt(args)
+	case "revoke":
+		err = runRevoke(args)
+	case "fleet":
+		err = runFleet(args)
 	case "mulder-prep":
 		err = runMulderPrep(args)
 	case "fingerprint":
@@ -394,6 +434,10 @@ func (c *common) choose(cats []profile.Selected, isAdmin bool) ([]profile.Select
 	skip := splitList(c.skip)
 	notSkipped := func(s profile.Selected) bool { return !matchesAny(s, skip) }
 	switch {
+	case len(c.addPlan) > 0:
+		return pick(func(s profile.Selected) bool {
+			return (s.Category.Default || matchesAny(s, c.addPlan)) && notSkipped(s)
+		}), nil
 	case c.only != "":
 		only := splitList(c.only)
 		got := pick(func(s profile.Selected) bool { return matchesAny(s, only) && notSkipped(s) })
@@ -447,14 +491,23 @@ func (c *common) execute(s *collect.Session) error {
 	push := !c.noPush && c.cfg.Server != ""
 	if push {
 		fmt.Printf("\n  Checking case server %s ... ", c.cfg.Server)
-		if err := transport.Ping(c.pushOpts()); err != nil {
+		if off, rtt, err := transport.PingClock(c.pushOpts()); err != nil {
 			fmt.Println("FAILED")
 			fmt.Printf("  %v\n  The package will stay in %s; send it later with 'ircollect push'.\n", err, c.cfg.Out)
 			push = false
 		} else {
 			fmt.Println("ok")
+			s.Clock = append(s.Clock, clock.Check("case-server", c.cfg.Server, off, rtt))
+			c.enroll(s.Source)
 		}
-	} else if !c.noPush {
+	}
+	if len(c.encryptKeys()) > 0 {
+		s.EncryptTo = c.encryptKeys()
+		fmt.Printf("  Packages will be encrypted to %d lab key(s); only the lab can open them.\n", len(s.EncryptTo))
+	}
+	s.Clock = append(s.Clock, c.clockChecks()...)
+	printClock(s.Clock)
+	if !push && !c.noPush && c.cfg.Server == "" {
 		fmt.Println("\n  No case server configured: the package will stay in", c.cfg.Out)
 	}
 	fmt.Printf("\n  %d categories selected. Output: %s\n", len(s.Selected), c.cfg.Out)
@@ -479,8 +532,14 @@ func (c *common) execute(s *collect.Session) error {
 
 	fmt.Println()
 	start := time.Now()
+	if push {
+		c.checkin(s.Source, "collecting", fmt.Sprintf("%d categories", len(s.Selected)))
+	}
 	res, err := s.Run(ctx)
 	if err != nil {
+		if push {
+			c.checkin(s.Source, "failed", err.Error())
+		}
 		return err
 	}
 	fmt.Printf("\n  Package   %s\n  Size      %s\n  SHA-256   %s\n  Steps     %d run, %d failed (see collection.log in the package)\n  Took      %s\n",
@@ -489,12 +548,16 @@ func (c *common) execute(s *collect.Session) error {
 		return nil
 	}
 	fmt.Println("\n  Uploading to the case server ...")
-	r, err := transport.Push(res.ZipPath, transport.PushMeta{Case: s.Case, SourceID: s.Source.SourceID, Hostname: s.Source.Hostname, SHA256: res.SHA256}, c.pushOpts())
+	c.checkin(s.Source, "uploading", humanSize(res.Size))
+	r, err := transport.Push(res.ZipPath, transport.PushMeta{Case: s.Case, SourceID: s.Source.SourceID, Hostname: s.Source.Hostname,
+		Platform: s.Source.Platform, SHA256: res.SHA256, Collected: res.Manifest.Started}, c.pushOpts())
 	if err != nil {
+		c.checkin(s.Source, "failed", "upload: "+err.Error())
 		fmt.Printf("  Upload failed: %v\n  The package is safe in %s. Retry with:\n    ircollect push %q\n", err, c.cfg.Out, res.ZipPath)
 		return nil
 	}
 	fmt.Printf("  Stored on server as %s (receipt #%d, hash verified by server)\n", r.StoredAs, r.Seq)
+	c.checkin(s.Source, "done", fmt.Sprintf("%d steps, %d failed", len(res.Manifest.Actions), res.Failed))
 	return nil
 }
 
@@ -532,6 +595,11 @@ func runLocal(args []string) error {
 	if !fp.IsAdmin {
 		fmt.Println("\n  ! Not running as administrator/root: many logs will be unreadable.")
 	}
+	if c.fleet {
+		if err := c.applyPlan(); err != nil {
+			return err
+		}
+	}
 	profiles, err := profile.Load(c.cfg.ProfilesDir)
 	if err != nil {
 		return err
@@ -541,8 +609,12 @@ func runLocal(args []string) error {
 	if err != nil {
 		return err
 	}
+	since, err := c.resolveSince(fp)
+	if err != nil {
+		return err
+	}
 	s := &collect.Session{Source: fp, Selected: chosen, Mode: "local", Case: c.cfg.Case, Operator: c.cfg.Operator,
-		OutRoot: c.cfg.Out, ToolsDir: c.cfg.Tools, Days: c.days, Keep: c.keep, Exclude: []string{exeDir()}}
+		OutRoot: c.cfg.Out, ToolsDir: c.cfg.Tools, Days: c.days, Keep: c.keep, Exclude: []string{exeDir()}, Since: since}
 	c.attachKit(s)
 	lr := &collect.LocalRunner{NoShadow: *noShadow, Log: s.Logf}
 	s.Runner = lr
@@ -627,6 +699,15 @@ func runRemote(args []string) error {
 		OutRoot: c.cfg.Out, ToolsDir: c.cfg.Tools, Days: c.days, Keep: c.keep,
 		Notes: []string{"collected over SSH from " + *host + " by " + hostName() + "; host key " + conn.HostKey}}
 	s.Runner = &remote.Runner{Dev: dev, Log: s.Logf}
+	if dev.Exec {
+		// The device's own clock is what its logs use: compare it with ours.
+		if off, rtt, err := remote.DeviceClock(context.Background(), conn); err == nil {
+			ck := clock.Check("device", "device clock vs collector clock (add the collector's own offset, if any)", off, rtt)
+			s.Clock = append(s.Clock, ck)
+		}
+	} else {
+		s.Notes = append(s.Notes, "device clock not measured automatically (CLI device); compare 'show clock' output in the package with the collection time")
+	}
 	c.attachKit(s) // C2 sweep over the device output
 	return c.execute(s)
 }
@@ -640,12 +721,14 @@ func runCloud(args []string) error {
 	fs := newFlags("cloud")
 	var c common
 	c.register(fs)
-	provider := fs.String("provider", "", "aws, azure, gcp or m365 (default: ask, or the only one signed in)")
+	provider := fs.String("provider", "", "aws, azure, gcp, m365, kubernetes or okta (default: ask, or the only one signed in)")
 	var opt cloud.Options
 	fs.StringVar(&opt.Tenant, "tenant", "", "M365 tenant domain, e.g. contoso.onmicrosoft.com")
 	fs.StringVar(&opt.AppID, "app-id", "", "M365 app registration client ID (certificate sign-in)")
 	fs.StringVar(&opt.CertThumb, "cert-thumbprint", "", "certificate thumbprint for --app-id")
 	fs.StringVar(&opt.AWSProfile, "aws-profile", "", "AWS CLI profile to use")
+	fs.StringVar(&opt.KubeContext, "kube-context", "", "Kubernetes: kubectl context (default: current)")
+	fs.StringVar(&opt.OktaOrg, "okta-org", "", "Okta: org URL, e.g. https://example.okta.com (API token in OKTA_API_TOKEN)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -727,15 +810,21 @@ func runServe(args []string) error {
 	token := fs.String("token", os.Getenv("IRCOLLECT_TOKEN"), "shared case token (or IRCOLLECT_TOKEN); at least 16 characters")
 	hosts := fs.String("hosts", "", "comma-separated names/IPs for the certificate")
 	maxGB := fs.Int64("max-gb", 0, "reject uploads larger than this many GB (0 = no limit)")
+	requireHost := fs.Bool("require-host-tokens", false, "refuse uploads with the case token: every host must enrol for its own token")
+	tokenDays := fs.Int("host-token-days", 30, "how long per-host tokens stay valid")
+	plan := fs.String("plan", "", "fleet collection plan (YAML: days, only, add, skip, note)")
+	expect := fs.String("expect", "", "file listing expected hosts, one per line: hostname[,ip]")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	cfg := transport.ServerConfig{Listen: *listen, Store: *store, Token: *token, Hosts: splitList(*hosts), MaxBytes: *maxGB << 30}
+	cfg := transport.ServerConfig{Listen: *listen, Store: *store, Token: *token, Hosts: splitList(*hosts), MaxBytes: *maxGB << 30,
+		RequireHostTokens: *requireHost, HostTokenTTL: time.Duration(*tokenDays) * 24 * time.Hour, PlanFile: *plan, ExpectFile: *expect}
 	return transport.Serve(cfg, func(pin string) {
 		abs, _ := filepath.Abs(*store)
 		fmt.Printf("ircollect case server %s\n  Listening  https://%s\n  Store      %s\n  Pin        %s\n\n", model.Version, *listen, abs, pin)
 		fmt.Println("  Give collectors: --server https://<this-host>" + portOf(*listen) + " --token <token> --pin " + pin)
 		fmt.Println("  or put them in ircollect.json next to the collector.")
+		fmt.Println("  Fleet dashboard: https://<this-host>" + portOf(*listen) + "/dashboard (password: the case token)")
 		fmt.Println()
 	})
 }
@@ -755,7 +844,7 @@ func runPush(args []string) error {
 		return err
 	}
 	if fs.NArg() == 0 {
-		return errors.New("give one or more package .zip files")
+		return errors.New("give one or more package .zip or .zip.age files")
 	}
 	// push does not need a case prompt: the case comes from each manifest.
 	c.cfg.Case = "push"
@@ -767,19 +856,13 @@ func runPush(args []string) error {
 	}
 	failed := 0
 	for _, p := range fs.Args() {
-		m, err := readSidecar(p)
+		meta, err := pushMeta(p)
 		if err != nil {
 			fmt.Printf("  %s: %v\n", p, err)
 			failed++
 			continue
 		}
-		sum, _, err := collect.HashFile(p)
-		if err != nil {
-			fmt.Printf("  %s: %v\n", p, err)
-			failed++
-			continue
-		}
-		r, err := transport.Push(p, transport.PushMeta{Case: m.Case, SourceID: m.Source.SourceID, Hostname: m.Source.Hostname, SHA256: sum}, c.pushOpts())
+		r, err := transport.Push(p, meta, c.pushOpts())
 		if err != nil {
 			fmt.Printf("  %s: %v\n", filepath.Base(p), err)
 			failed++
@@ -813,11 +896,25 @@ func readSidecar(zipPath string) (*model.Manifest, error) {
 }
 
 func runVerify(args []string) int {
+	fs := newFlags("verify")
+	ids := identityFlag(fs)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	args = fs.Args()
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: ircollect verify <package.zip | store directory>")
+		fmt.Fprintln(os.Stderr, "usage: ircollect verify [--identity lab.txt] <package.zip | package.zip.age | store directory | acquisition folder>")
 		return 2
 	}
 	var r transport.VerifyReport
+	if *ids != "" {
+		idents, err := seal.LoadIdentities(splitList(*ids))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 1
+		}
+		r.Identities = idents
+	}
 	for _, p := range args {
 		fi, err := os.Stat(p)
 		if err != nil {
@@ -844,6 +941,9 @@ func runVerify(args []string) int {
 		}
 	}
 	fmt.Printf("Checked %d package(s), %d artifact(s).\n", r.Packages, r.Artifacts)
+	if r.SealedOnlyHash > 0 {
+		fmt.Printf("%d sealed package(s) checked by hash only; add --identity to check their contents.\n", r.SealedOnlyHash)
+	}
 	if len(r.Problems) == 0 {
 		fmt.Println("All hashes match. Ledger chain intact.")
 		return 0
@@ -910,4 +1010,37 @@ func runProfiles(args []string) error {
 		}
 	}
 	return nil
+}
+
+// clockChecks runs the NTP and trusted-time checks requested on the command line.
+func (c *common) clockChecks() []model.ClockCheck {
+	var out []model.ClockCheck
+	if c.ntp != "" {
+		if off, rtt, err := clock.SNTP(c.ntp, 5*time.Second); err != nil {
+			fmt.Printf("  ! NTP check against %s failed: %v\n", c.ntp, err)
+		} else {
+			out = append(out, clock.Check("ntp", c.ntp, off, rtt))
+		}
+	}
+	if c.trustedTime != "" {
+		if t, err := time.Parse(time.RFC3339, c.trustedTime); err != nil {
+			fmt.Printf("  ! --trusted-time %q is not RFC 3339 (e.g. 2026-11-29T10:15:00Z): ignored\n", c.trustedTime)
+		} else {
+			out = append(out, clock.Manual(t, startTime, "operator-entered trusted time"))
+		}
+	}
+	return out
+}
+
+// startTime is when the program started; --trusted-time refers to it.
+var startTime = time.Now()
+
+func printClock(checks []model.ClockCheck) {
+	for _, ck := range checks {
+		if ck.Warning != "" {
+			fmt.Printf("\n  !!! CLOCK WARNING (%s, %s): %s\n      Timestamps are kept as they are; the offset is recorded in the manifest\n      and applied when the evidence is analysed.\n", ck.Method, ck.Reference, ck.Warning)
+		} else {
+			fmt.Printf("  Clock vs %s (%s): offset %+.3f s, within tolerance\n", ck.Method, ck.Reference, ck.OffsetSeconds)
+		}
+	}
 }

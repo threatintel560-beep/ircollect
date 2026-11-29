@@ -30,6 +30,12 @@ type ServerConfig struct {
 	Hosts    []string // names/IPs to put in the self-signed certificate
 	MaxBytes int64
 	Logger   *log.Logger
+	// RequireHostTokens refuses uploads made with the case token: every host
+	// must enrol and upload with its own token.
+	RequireHostTokens bool
+	HostTokenTTL      time.Duration
+	PlanFile          string // fleet collection plan (YAML or JSON)
+	ExpectFile        string // expected hosts, one per line: hostname[,ip]
 }
 
 // Server receives packages over HTTPS and files them per case and source.
@@ -37,9 +43,11 @@ type Server struct {
 	cfg    ServerConfig
 	ledger *Ledger
 	mu     sync.Mutex
+	secret []byte
+	fleet  *fleetState
 }
 
-var safeName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,200}\.zip$`)
+var safeName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,200}\.zip(\.age)?$`)
 var safeID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
 
 // Serve runs until the listener fails. It returns the certificate pin first
@@ -62,13 +70,29 @@ func Serve(cfg ServerConfig, onReady func(pin string)) error {
 	if err != nil {
 		return err
 	}
-	s := &Server{cfg: cfg, ledger: led}
+	secret, err := loadSecret(cfg.Store)
+	if err != nil {
+		return err
+	}
+	if cfg.HostTokenTTL <= 0 {
+		cfg.HostTokenTTL = 30 * 24 * time.Hour
+	}
+	s := &Server{cfg: cfg, ledger: led, secret: secret}
+	if s.fleet, err = loadFleet(cfg); err != nil {
+		return err
+	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/upload", s.auth(s.upload))
-	mux.HandleFunc("/api/packages", s.auth(s.packages))
+	mux.HandleFunc("/api/upload", s.auth(s.upload, false))
+	mux.HandleFunc("/api/packages", s.auth(s.packages, true))
+	mux.HandleFunc("/api/enroll", s.auth(s.enroll, true))
+	mux.HandleFunc("/api/plan", s.auth(s.plan, false))
+	mux.HandleFunc("/api/checkin", s.auth(s.checkin, false))
+	mux.HandleFunc("/api/fleet", s.auth(s.fleetJSON, true))
+	mux.HandleFunc("/api/last", s.auth(s.last, false))
+	mux.HandleFunc("/dashboard", s.dashboard)
 	mux.HandleFunc("/api/ping", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"status": "ok", "server_time": time.Now().UTC().Format(time.RFC3339Nano)})
-	}))
+	}, false))
 	srv := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           mux,
@@ -82,15 +106,33 @@ func Serve(cfg ServerConfig, onReady func(pin string)) error {
 	return srv.ListenAndServeTLS("", "")
 }
 
-func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
+// auth accepts the case token, or (unless caseOnly) a valid host token.
+// The token kind and, for host tokens, the bound source ID are passed to the
+// handler in request headers set by the server itself.
+func (s *Server) auth(h http.HandlerFunc, caseOnly bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Del("X-Auth-Kind")
+		r.Header.Del("X-Auth-Source")
 		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) != 1 {
-			s.cfg.Logger.Printf("rejected request from %s: bad token", r.RemoteAddr)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		if subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) == 1 {
+			r.Header.Set("X-Auth-Kind", "case")
+			h(w, r)
 			return
 		}
-		h(w, r)
+		if !caseOnly {
+			if src, err := s.checkHostToken(tok); err == nil {
+				r.Header.Set("X-Auth-Kind", "host")
+				r.Header.Set("X-Auth-Source", src)
+				h(w, r)
+				return
+			} else if strings.HasPrefix(tok, hostTokenPrefix) {
+				s.cfg.Logger.Printf("rejected host token from %s: %v", r.RemoteAddr, err)
+				http.Error(w, "host token rejected: "+err.Error(), http.StatusUnauthorized)
+				return
+			}
+		}
+		s.cfg.Logger.Printf("rejected request from %s: bad token", r.RemoteAddr)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 	}
 }
 
@@ -118,6 +160,16 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing or invalid X-Package, X-Case, X-Source-ID or X-SHA256", http.StatusBadRequest)
 		return
 	}
+	kind := r.Header.Get("X-Auth-Kind")
+	if kind == "host" && r.Header.Get("X-Auth-Source") != srcID {
+		http.Error(w, "this host token belongs to a different source", http.StatusForbidden)
+		return
+	}
+	if kind == "case" && s.cfg.RequireHostTokens {
+		http.Error(w, "this server requires per-host tokens: enrol first", http.StatusForbidden)
+		return
+	}
+	sealed := strings.HasSuffix(name, ".age")
 	hostSafe := regexp.MustCompile(`[^A-Za-z0-9._-]+`).ReplaceAllString(host, "-")
 	if hostSafe == "" {
 		hostSafe = "unknown"
@@ -134,7 +186,11 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 			s.reply(w, http.StatusOK, uploadReply{Status: "duplicate", StoredAs: rel(s.cfg.Store, final), SHA256: sum, Size: fi.Size(), Message: "already received"})
 			return
 		}
-		final = strings.TrimSuffix(final, ".zip") + "_" + time.Now().UTC().Format("150405") + ".zip"
+		ext := ".zip"
+		if sealed {
+			ext = ".zip.age"
+		}
+		final = strings.TrimSuffix(final, ext) + "_" + time.Now().UTC().Format("150405") + ext
 	}
 	tmp, err := os.CreateTemp(dir, ".upload-*")
 	if err != nil {
@@ -172,13 +228,17 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	entry := model.LedgerEntry{
 		ReceivedAt: time.Now().UTC(), RemoteAddr: r.RemoteAddr, Case: caseID, SourceID: srcID,
 		Hostname: host, Package: name, StoredAs: rel(s.cfg.Store, final), Size: n, SHA256: got,
-		ClientTime: r.Header.Get("X-Client-Time"),
+		ClientTime: r.Header.Get("X-Client-Time"), Sealed: sealed, TokenKind: kind, Collected: r.Header.Get("X-Collected"),
+		Platform: r.Header.Get("X-Platform"),
 	}
 	if ct, err := time.Parse(time.RFC3339Nano, entry.ClientTime); err == nil {
 		entry.ClockSkew = entry.ReceivedAt.Sub(ct).Round(time.Second).String()
 	}
 	// Cross-check the manifest inside the package against the headers.
-	if m, err := readManifest(final); err != nil {
+	// Sealed packages cannot be opened here: that is the point of sealing.
+	if sealed {
+		entry.Warnings = append(entry.Warnings, "sealed: contents not checked on the server (verified in the lab)")
+	} else if m, err := readManifest(final); err != nil {
 		entry.Warnings = append(entry.Warnings, "manifest unreadable: "+err.Error())
 	} else {
 		os.WriteFile(strings.TrimSuffix(final, ".zip")+".manifest.json", mustJSON(m), 0o400)
@@ -196,8 +256,9 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "stored but ledger write failed: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.cfg.Logger.Printf("received #%d %s (%s, %s) from %s: %d bytes sha256 %s skew %s %v",
-		seq, name, host, srcID, r.RemoteAddr, n, got, entry.ClockSkew, entry.Warnings)
+	s.cfg.Logger.Printf("received #%d %s (%s, %s) from %s [%s token]: %d bytes sha256 %s skew %s %v",
+		seq, name, host, srcID, r.RemoteAddr, kind, n, got, entry.ClockSkew, entry.Warnings)
+	s.fleet.received(srcID, host, entry)
 	s.reply(w, http.StatusCreated, uploadReply{Status: "stored", StoredAs: entry.StoredAs, SHA256: got, Size: n, Seq: seq})
 }
 

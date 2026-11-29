@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"ircollect/internal/model"
 	"ircollect/internal/profile"
 	"ircollect/internal/scan"
+	"ircollect/internal/seal"
 	"ircollect/internal/userfiles"
 )
 
@@ -62,6 +64,15 @@ type Session struct {
 	YaraRules []string
 	// Exclude keeps the kit and the output folder out of scans and inventories.
 	Exclude []string
+	// Since, when set, makes items marked incremental skip files not modified
+	// after it, and fills {since_iso} in commands (event-log queries etc.).
+	Since        *time.Time
+	sinceSkipped int
+	// EncryptTo lists the lab's age public keys; when set, the package is
+	// encrypted and the plaintext removed.
+	EncryptTo []string
+	// Clock holds clock-offset measurements made before collection.
+	Clock []model.ClockCheck
 	// UserInventory is a user-files inventory made before collection (GUI);
 	// it is saved as artifacts/_userfiles/inventory.{jsonl,csv}.
 	UserInventory []userfiles.Entry
@@ -75,6 +86,7 @@ type Session struct {
 	logMu   sync.Mutex
 	actions []model.Action
 	copied  map[string]copyInfo // keyed by artifact path relative to pkgDir
+	rawRead map[string]bool     // destination paths read from the raw NTFS volume
 	started time.Time
 	Console io.Writer
 }
@@ -88,10 +100,13 @@ type copyInfo struct {
 	encoding   string
 	origSHA256 string
 	reason     string
+	rawNTFS    bool
 }
 
 // Result describes the finished package.
 type Result struct {
+	Sealed       bool   // encrypted to the lab's key; ZipPath ends in .zip.age
+	PlainSHA256  string // hash of the zip before encryption
 	ZipPath      string
 	SHA256       string
 	Size         int64
@@ -141,6 +156,7 @@ func (s *Session) Run(ctx context.Context) (*Result, error) {
 	}
 	s.started = time.Now().UTC()
 	s.copied = map[string]copyInfo{}
+	s.rawRead = map[string]bool{}
 	s.pkgName = PackageName(s.Case, s.Source, s.started)
 	s.pkgDir = filepath.Join(s.OutRoot, s.pkgName)
 	s.artDir = filepath.Join(s.pkgDir, "artifacts")
@@ -221,13 +237,21 @@ func (s *Session) expand(str, out, region string) (string, []string) {
 		days = 90
 	}
 	repl := map[string]string{
-		"{out}":      out,
-		"{tools}":    s.ToolsDir,
-		"{days}":     fmt.Sprint(days),
-		"{start}":    now.AddDate(0, 0, -days).Format("2006-01-02"),
-		"{end}":      now.AddDate(0, 0, 1).Format("2006-01-02"),
-		"{hostname}": s.Source.Hostname,
-		"{region}":   region,
+		"{out}":         out,
+		"{tools}":       s.ToolsDir,
+		"{days}":        fmt.Sprint(days),
+		"{start}":       now.AddDate(0, 0, -days).Format("2006-01-02"),
+		"{end}":         now.AddDate(0, 0, 1).Format("2006-01-02"),
+		"{hostname}":    s.Source.Hostname,
+		"{region}":      region,
+		"{since_iso}":   "",
+		"{since_epoch}": "",
+		"{start_iso}":   now.AddDate(0, 0, -days).Format("2006-01-02T15:04:05.000Z"),
+	}
+	if s.Since != nil {
+		repl["{start_iso}"] = s.Since.UTC().Format("2006-01-02T15:04:05.000Z")
+		repl["{since_iso}"] = s.Since.UTC().Format("2006-01-02T15:04:05.000Z")
+		repl["{since_epoch}"] = strconv.FormatInt(s.Since.Unix(), 10)
 	}
 	for k, v := range repl {
 		str = strings.ReplaceAll(str, k, v)
@@ -291,6 +315,10 @@ func (s *Session) runItem(ctx context.Context, sel profile.Selected, it *profile
 		s.doUserFiles(ctx, it, dir, &a)
 	case "scan":
 		s.doScan(ctx, it, dir, &a)
+	case "ntfs":
+		s.doNTFS(ctx, it, dir, &a)
+	case "http":
+		s.doHTTP(ctx, it, dir, &a)
 	}
 	removeIfEmpty(dir)
 	return a
@@ -394,6 +422,10 @@ func (s *Session) doFiles(ctx context.Context, it *profile.Item, dir string, a *
 		if ctx.Err() != nil {
 			break
 		}
+		if s.Since != nil && it.Incremental && r.ModTime != nil && r.ModTime.Before(*s.Since) {
+			s.sinceSkipped++
+			continue
+		}
 		dst := filepath.Join(dir, "files", destPath(r.Path))
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			errs = append(errs, err.Error())
@@ -414,7 +446,7 @@ func (s *Session) doFiles(ctx context.Context, it *profile.Item, dir string, a *
 		if size == 0 {
 			size = n
 		}
-		s.copied[filepath.ToSlash(rel)] = copyInfo{orig: r.Path, mtime: r.ModTime, size: size, viaShadow: viaShadow, truncated: truncated}
+		s.copied[filepath.ToSlash(rel)] = copyInfo{orig: r.Path, mtime: r.ModTime, size: size, viaShadow: viaShadow, truncated: truncated, rawNTFS: s.rawRead[dst]}
 	}
 	if len(refs) == 0 && len(errs) == 0 {
 		a.Skipped, a.SkipReason = true, "no matching files"
@@ -442,6 +474,9 @@ func (s *Session) copyOne(ctx context.Context, r FileRef, dst string, maxSize in
 	var src io.Reader = rc
 	if maxSize > 0 {
 		src = io.LimitReader(rc, maxSize+1)
+	}
+	if _, ok := rc.(rawReader); ok {
+		s.rawRead[dst] = true
 	}
 	n, err := io.Copy(out, src)
 	truncated := false
@@ -607,6 +642,9 @@ func (s *Session) runPwshBatch(ctx context.Context, batch []batched) []model.Act
 
 func (s *Session) finish() (*Result, error) {
 	s.c2Sweep()
+	if s.Since != nil {
+		s.Notes = append(s.Notes, fmt.Sprintf("incremental collection since %s: %d unchanged log files skipped", s.Since.UTC().Format(time.RFC3339), s.sinceSkipped))
+	}
 	ended := time.Now().UTC()
 	var arts []model.Artifact
 	err := filepath.WalkDir(s.artDir, func(p string, d fs.DirEntry, err error) error {
@@ -631,7 +669,7 @@ func (s *Session) finish() (*Result, error) {
 		}
 		if ci, ok := s.copied[rel]; ok {
 			art.OrigPath, art.OrigModTime, art.OrigSize, art.ViaShadow, art.Truncated = ci.orig, ci.mtime, ci.size, ci.viaShadow, ci.truncated
-			art.Encoding, art.OrigSHA256, art.Reason = ci.encoding, ci.origSHA256, ci.reason
+			art.Encoding, art.OrigSHA256, art.Reason, art.ViaRawNTFS = ci.encoding, ci.origSHA256, ci.reason, ci.rawNTFS
 		}
 		arts = append(arts, art)
 		return nil
@@ -660,7 +698,7 @@ func (s *Session) finish() (*Result, error) {
 		Case: s.Case, Operator: s.Operator, Mode: s.Mode, Package: s.pkgName,
 		Source: s.Source, Profiles: profiles, Categories: cats,
 		Started: s.started, Ended: ended, CollectorTZ: tz,
-		Actions: s.actions, Artifacts: arts, Notes: s.Notes,
+		Actions: s.actions, Artifacts: arts, Notes: s.Notes, Clock: s.Clock,
 	}
 	if s.findings != (model.FindingSummary{}) {
 		fs := s.findings
@@ -692,7 +730,44 @@ func (s *Session) finish() (*Result, error) {
 	if !s.Keep {
 		os.RemoveAll(s.pkgDir)
 	}
-	return &Result{ZipPath: zipPath, SHA256: sum, Size: size, ManifestPath: manPath, Manifest: m, Failed: failed}, nil
+	res := &Result{ZipPath: zipPath, SHA256: sum, Size: size, ManifestPath: manPath, Manifest: m, Failed: failed, PlainSHA256: sum}
+	if len(s.EncryptTo) > 0 {
+		if err := s.sealResult(res); err != nil {
+			return nil, fmt.Errorf("encrypting the package: %w", err)
+		}
+	}
+	return res, nil
+}
+
+// sealResult encrypts the package to the lab's public keys and removes the
+// plaintext zip and manifest (unless Keep). Only the ciphertext, its hash and
+// a minimal sidecar (case, source, hashes) remain.
+func (s *Session) sealResult(res *Result) error {
+	recips, err := seal.ParseRecipients(s.EncryptTo)
+	if err != nil {
+		return err
+	}
+	sealed := res.ZipPath + seal.Suffix
+	csum, err := seal.SealFile(res.ZipPath, sealed, recips)
+	if err != nil {
+		return err
+	}
+	fi, _ := os.Stat(sealed)
+	meta := seal.Meta{Package: filepath.Base(sealed), Case: s.Case, SourceID: s.Source.SourceID, Hostname: s.Source.Hostname,
+		Platform: s.Source.Platform, Created: time.Now().UTC(), PlainSHA256: res.SHA256, CipherSHA256: csum, Recipients: s.EncryptTo}
+	if err := seal.WriteMeta(sealed, meta); err != nil {
+		return err
+	}
+	os.WriteFile(sealed+".sha256", []byte(csum+"  "+filepath.Base(sealed)+"\n"), 0o600)
+	if !s.Keep {
+		os.Remove(res.ZipPath)
+		os.Remove(res.ZipPath + ".sha256")
+		os.Remove(res.ManifestPath)
+		res.ManifestPath = ""
+	}
+	s.logf("package encrypted to %d lab key(s): %s", len(recips), filepath.Base(sealed))
+	res.ZipPath, res.SHA256, res.Size, res.Sealed = sealed, csum, fi.Size(), true
+	return nil
 }
 
 func writeJSON(path string, v any) error {

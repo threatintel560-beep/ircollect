@@ -36,6 +36,15 @@ ircollect mulder-prep --out /cases/ACME-2026-014/mulder-evidence \
 | `--questions FILE` | Investigation questions, one per line |
 | `--force` | Export even if verification finds problems; they are listed in `MULDER.md` |
 | `--case`, `--model` | Used in the generated `RUN-MULDER.txt` |
+| `--identity FILE` | Lab identity (from `ircollect keygen`) to open sealed `.zip.age` packages; they are decrypted to a temporary folder, checked against the sealed record, and removed afterwards |
+
+**Clock corrections.** Each source's measured clock offset (NTP, trusted time,
+case server, plus the device's own offset for SSH collections) goes into
+`clock-corrections.json`, the source table and a *Clock corrections* section
+of `MULDER.md` when it is a minute or more. The extension's `ircollect_sources`
+returns `clock_offset_seconds` and `clock_basis`, and `index_ircollect_text`
+puts `clock_offset_s=` in the header of indexed text from that source, so the
+model adds the offset before it correlates times across sources.
 
 Everything is verified first: package hashes, every artifact against its
 manifest, and every acquisition file. A problem stops the export unless

@@ -1,0 +1,186 @@
+id: "arista-eos"
+name: "Arista EOS"
+description: "Switches and routers. Read-only show commands plus read-only bash inspection of flash, extensions and persistent storage."
+kind: "network"
+match: ["arista-eos"]
+session: "interactive"
+setup: ["terminal length 0", "terminal width 32767"]
+notes:
+  - "Use a privilege-15 account (or --enable) so running-config and bash work."
+  - "EOS extensions (.swix/.rpm) and /mnt/flash scripts are where implants persist: review the listings and hashes."
+categories:
+
+  - id: identity
+    name: "Identity and image integrity"
+    description: "Version, inventory, boot image and its hash, extensions, reload cause"
+    default: true
+    items:
+      - id: show_version
+        name: "show version"
+        type: command
+        cmd: "show version"
+      - id: show_inventory
+        name: "show inventory"
+        type: command
+        cmd: "show inventory"
+      - id: show_boot_config
+        name: "show boot-config"
+        type: command
+        cmd: "show boot-config"
+      - id: show_reload_cause
+        name: "show reload cause"
+        type: command
+        cmd: "show reload cause"
+      - id: show_extensions
+        name: "show extensions"
+        type: command
+        cmd: "show extensions"
+      - id: show_installed_extensions
+        name: "show installed-extensions"
+        type: command
+        cmd: "show installed-extensions"
+      - id: boot_image_sha_512
+        name: "Boot image SHA-512"
+        type: command
+        cmd: "verify /sha512 flash:EOS.swi"
+        timeout: 600
+      - id: show_clock
+        name: "show clock"
+        type: command
+        cmd: "show clock"
+
+  - id: config
+    name: "Configuration"
+    description: "Running and startup configuration and their differences"
+    default: true
+    items:
+      - id: show_running_config
+        name: "show running-config"
+        type: command
+        cmd: "show running-config"
+      - id: show_startup_config
+        name: "show startup-config"
+        type: command
+        cmd: "show startup-config"
+      - id: show_running_config_diffs
+        name: "show running-config diffs"
+        type: command
+        cmd: "show running-config diffs"
+
+  - id: logs
+    name: "Logs and accounting"
+    description: "Local log buffer and AAA accounting"
+    default: true
+    items:
+      - id: show_logging
+        name: "show logging"
+        type: command
+        cmd: "show logging"
+      - id: show_aaa
+        name: "show aaa"
+        type: command
+        cmd: "show aaa"
+      - id: show_aaa_counters
+        name: "show aaa counters"
+        type: command
+        cmd: "show aaa counters"
+
+  - id: access
+    name: "Users and management access"
+    description: "Logged-in users, accounts, SSH and API exposure"
+    default: true
+    items:
+      - id: show_users_detail
+        name: "show users detail"
+        type: command
+        cmd: "show users detail"
+      - id: show_users_accounts
+        name: "show users accounts"
+        type: command
+        cmd: "show users accounts"
+      - id: show_management_ssh
+        name: "show management ssh"
+        type: command
+        cmd: "show management ssh"
+      - id: show_management_api_http_commands
+        name: "show management api http-commands"
+        type: command
+        cmd: "show management api http-commands"
+      - id: show_management_security
+        name: "show management security"
+        type: command
+        cmd: "show management security"
+      - id: show_ip_access_lists
+        name: "show ip access-lists"
+        type: command
+        cmd: "show ip access-lists"
+
+  - id: runtime
+    name: "Runtime state"
+    description: "Processes, routing, neighbours, sessions"
+    default: true
+    items:
+      - id: show_processes_top_once
+        name: "show processes top once"
+        type: command
+        cmd: "show processes top once"
+      - id: show_ip_interface_brief
+        name: "show ip interface brief"
+        type: command
+        cmd: "show ip interface brief"
+      - id: show_ip_route_vrf_all
+        name: "show ip route vrf all"
+        type: command
+        cmd: "show ip route vrf all"
+      - id: show_arp_vrf_all
+        name: "show arp vrf all"
+        type: command
+        cmd: "show arp vrf all"
+      - id: show_lldp_neighbors_detail
+        name: "show lldp neighbors detail"
+        type: command
+        cmd: "show lldp neighbors detail"
+      - id: show_ip_bgp_summary_vrf_all
+        name: "show ip bgp summary vrf all"
+        type: command
+        cmd: "show ip bgp summary vrf all"
+      - id: show_event_monitor_all
+        name: "show event-monitor all"
+        type: command
+        cmd: "show event-monitor all"
+
+  - id: shell
+    name: "Linux shell inspection (read-only)"
+    description: "Flash, extensions, persistent storage, processes and listeners through EOS bash"
+    default: true
+    items:
+      - id: flash_and_persistent_storage_listing
+        name: "Flash and persistent storage listing"
+        type: command
+        cmd: "bash timeout 120 ls -laR /mnt/flash /persist/local /persist/sys 2>/dev/null | head -n 20000"
+      - id: recently_changed_files
+        name: "Recently changed files"
+        type: command
+        cmd: "bash timeout 300 sudo find /mnt/flash /persist /etc /tmp /var/tmp -xdev -type f -mtime -30 -exec ls -la {} + 2>/dev/null | head -n 20000"
+        timeout: 400
+      - id: hashes_of_flash_files
+        name: "Hashes of flash files"
+        type: command
+        cmd: "bash timeout 600 sudo find /mnt/flash -maxdepth 3 -type f -exec sha256sum {} + 2>/dev/null"
+        timeout: 700
+      - id: processes
+        name: "Processes"
+        type: command
+        cmd: "bash timeout 60 ps -eo pid,ppid,user,lstart,args"
+      - id: listening_and_established_sockets
+        name: "Listening and established sockets"
+        type: command
+        cmd: "bash timeout 60 sudo netstat -anp 2>/dev/null || sudo ss -anp"
+      - id: cron_and_startup_scripts
+        name: "Cron and startup scripts"
+        type: command
+        cmd: "bash timeout 60 sudo sh -c \"cat /etc/crontab; ls -la /etc/cron.d /mnt/flash/rc.eos 2>/dev/null; cat /mnt/flash/rc.eos 2>/dev/null\""
+      - id: accounts
+        name: "Accounts"
+        type: command
+        cmd: "bash timeout 60 cat /etc/passwd"

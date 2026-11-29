@@ -1,0 +1,146 @@
+id: kubernetes
+name: Kubernetes cluster
+description: Read-only collection with kubectl from the analyst workstation (cluster-wide get/list, or the built-in "view" role plus RBAC read).
+kind: cloud
+match: [kubernetes]
+notes:
+  - Secret values are never collected; only secret names, types and owners.
+  - API server audit logs live on the control-plane nodes (self-managed) or in the provider's logging (EKS CloudWatch, AKS diagnostic settings, GKE Cloud Logging). Collect them there too.
+  - Events are kept for about an hour by default. Collect them first.
+  - The control-plane log loop needs a POSIX shell (macOS/Linux workstation, or WSL).
+categories:
+
+  - id: cluster
+    name: Cluster and nodes
+    description: Versions, nodes, namespaces, API resources, CRDs
+    default: true
+    items:
+      - id: version
+        name: Server version
+        type: command
+        shell: none
+        cmd: 'kubectl --context {var:kube_context} version -o yaml'
+        out: version.yaml
+      - id: nodes
+        name: Nodes
+        type: command
+        shell: none
+        cmd: 'kubectl --context {var:kube_context} get nodes -o yaml'
+        out: nodes.yaml
+      - id: namespaces
+        name: Namespaces
+        type: command
+        shell: none
+        cmd: 'kubectl --context {var:kube_context} get namespaces -o yaml'
+        out: namespaces.yaml
+      - id: crds
+        name: Custom resource definitions
+        type: command
+        shell: none
+        cmd: 'kubectl --context {var:kube_context} get crd -o yaml'
+        out: crds.yaml
+
+  - id: events
+    name: Events
+    description: Recent cluster events (short retention)
+    default: true
+    items:
+      - id: events
+        name: All events
+        type: command
+        shell: none
+        cmd: 'kubectl --context {var:kube_context} get events -A -o yaml'
+        out: events.yaml
+
+  - id: workloads
+    name: Workloads
+    description: Pods (with images and security contexts), deployments, daemonsets, statefulsets, jobs, cronjobs
+    default: true
+    items:
+      - id: pods
+        name: Pods
+        type: command
+        shell: none
+        timeout: 1800
+        cmd: 'kubectl --context {var:kube_context} get pods -A -o yaml'
+        out: pods.yaml
+      - id: controllers
+        name: Deployments, daemonsets, statefulsets, replicasets
+        type: command
+        shell: none
+        timeout: 1800
+        cmd: 'kubectl --context {var:kube_context} get deployments,daemonsets,statefulsets,replicasets -A -o yaml'
+        out: controllers.yaml
+      - id: jobs
+        name: Jobs and cronjobs (common persistence)
+        type: command
+        shell: none
+        cmd: 'kubectl --context {var:kube_context} get jobs,cronjobs -A -o yaml'
+        out: jobs.yaml
+
+  - id: rbac
+    name: RBAC and identities
+    description: Roles, bindings, service accounts, secret metadata
+    default: true
+    items:
+      - id: cluster_rbac
+        name: Cluster roles and bindings
+        type: command
+        shell: none
+        cmd: 'kubectl --context {var:kube_context} get clusterroles,clusterrolebindings -o yaml'
+        out: cluster-rbac.yaml
+      - id: ns_rbac
+        name: Roles and role bindings
+        type: command
+        shell: none
+        cmd: 'kubectl --context {var:kube_context} get roles,rolebindings -A -o yaml'
+        out: namespace-rbac.yaml
+      - id: serviceaccounts
+        name: Service accounts
+        type: command
+        shell: none
+        cmd: 'kubectl --context {var:kube_context} get serviceaccounts -A -o yaml'
+        out: serviceaccounts.yaml
+      - id: secret_names
+        name: Secret metadata (no values)
+        type: command
+        shell: none
+        cmd: 'kubectl --context {var:kube_context} get secrets -A -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,TYPE:.type,CREATED:.metadata.creationTimestamp,OWNER:.metadata.ownerReferences[*].name'
+        out: secrets-metadata.txt
+
+  - id: admission
+    name: Admission control and network exposure
+    description: Webhooks (a persistence and interception point), services, ingresses, network policies
+    default: true
+    items:
+      - id: webhooks
+        name: Mutating and validating webhooks
+        type: command
+        shell: none
+        cmd: 'kubectl --context {var:kube_context} get mutatingwebhookconfigurations,validatingwebhookconfigurations -o yaml'
+        out: webhooks.yaml
+      - id: services
+        name: Services, ingresses, network policies
+        type: command
+        shell: none
+        cmd: 'kubectl --context {var:kube_context} get services,ingresses,networkpolicies -A -o yaml'
+        out: network.yaml
+      - id: configmaps
+        name: Config maps
+        type: command
+        shell: none
+        cmd: 'kubectl --context {var:kube_context} get configmaps -A -o yaml'
+        out: configmaps.yaml
+
+  - id: control_plane_logs
+    name: kube-system container logs
+    description: Logs of every kube-system pod for the last N days (as far as the nodes still keep them)
+    default: false
+    items:
+      - id: kube_system_logs
+        name: kube-system logs
+        type: command
+        shell: sh
+        timeout: 3600
+        cmd: 'for p in $(kubectl --context {var:kube_context} get pods -n kube-system -o name); do echo "=== $p"; kubectl --context {var:kube_context} logs -n kube-system "$p" --all-containers --timestamps --since=$(({days}*24))h 2>&1 | tail -n 200000; done'
+        out: kube-system-logs.txt

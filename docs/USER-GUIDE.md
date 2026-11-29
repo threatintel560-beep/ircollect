@@ -1,6 +1,6 @@
 # ircollect User Guide
 
-Version 0.3.0 (collector+mulder) · for incident responders, field operators and lab analysts
+Version 0.4.0 (collector+mulder) · for incident responders, field operators and lab analysts
 
 ---
 
@@ -26,6 +26,7 @@ Version 0.3.0 (collector+mulder) · for incident responders, field operators and
 18. [Known limits](#18-known-limits)
 19. [Full captures: disk images, memory, packets](#19-full-captures-disk-images-memory-packets)
 20. [Analysing with Mulder](#20-analysing-with-mulder)
+21. [Field operations: sites, security products and old systems](#21-field-operations-sites-security-products-and-old-systems)
 
 ---
 
@@ -116,12 +117,13 @@ Kits are in `dist/kits/` (build them with `scripts/build-kit.sh`):
 |---|---|
 | `ircollect-kit-windows-amd64` | Windows 10/11, Server 2016 and later (x64) |
 | `ircollect-kit-windows-arm64` | Windows on ARM |
+| `ircollect-kit-windows-legacy-amd64` / `-386` | Windows 7 SP1, 8.1, Server 2008 R2, 2012, 2012 R2 (see [21.6](#216-old-windows-7-81-server-2008-r2-2012-r2)) |
 | `ircollect-kit-linux-amd64` | Linux x64, ESXi, vCenter, Linux-based appliances, Linux jump hosts |
 | `ircollect-kit-linux-arm64` | Linux on ARM |
 | `ircollect-kit-darwin-arm64` / `-amd64` | macOS, Apple silicon / Intel |
 
-Windows 8.1, Server 2012 R2 and older are not supported by these builds
-(see [Known limits](#18-known-limits)).
+The normal Windows kits need Windows 10 / Server 2016 or later; use the
+legacy kits for older versions.
 
 Each kit contains:
 
@@ -136,6 +138,7 @@ rules/SOURCES.txt          where the rules came from
 tools/yara-x/yr(.exe)      YARA-X scanning engine
 tools/README.txt           where to put optional tools
 LICENSES/                  licences of bundled third-party content
+EDR-ALLOWLIST.md / .csv    hashes, signers and expected behaviour for the security team
 ```
 
 ### 3.3 Check the kit before you leave
@@ -557,7 +560,9 @@ client already uses:
 - **Linux:** an SSH loop or the client's configuration management.
 
 Each run uploads to the case server, which files it under its own source ID.
-Use `--defaults --yes` and a settings file with the server details.
+Use `--defaults --yes` and a settings file with the server details, or
+better, **fleet mode** ([21.4](#214-fleet-mode-50100-machines)): one plan on the
+server, a live dashboard, and a list of machines not yet seen.
 
 ---
 
@@ -1097,11 +1102,16 @@ ircollect collect  [flags]         Text menu or unattended collection of this ma
 ircollect remote   --host H --user U [flags]
 ircollect cloud    [--provider P] [flags]
 ircollect serve    --store DIR --token T [--listen :8443] [--hosts h1,h2] [--max-gb N]
-ircollect push     <package.zip>... [flags]
-ircollect verify   <store folder | package.zip>...
+                   [--plan plan.yaml] [--expect hosts.txt] [--require-host-tokens] [--host-token-days N]
+ircollect push     <package.zip | package.zip.age>... [flags]
+ircollect verify   [--identity lab.txt] <store folder | package.zip | package.zip.age>...
+ircollect keygen   [--out lab-identity.txt]
+ircollect decrypt  --identity lab.txt <package.zip.age>...
+ircollect fleet    [flags]         Fleet status from the case server
+ircollect revoke   --store DIR <source-id> [--reason R]
 ircollect decode   <file.ircq> <output file>
-ircollect acquire  list | disk --device D [--split-gb N] [--verify] | memory | pcap [--iface I] [--duration 10m] [--max-mb 2048]
-ircollect mulder-prep --out DIR [--decode] [--copy] [--briefing F] [--questions F] [--force] <store|zip|acquisition folder>...
+ircollect acquire  list | disk --device D [--format raw|e01] [--split-gb N] [--verify] | memory | pcap [--iface I] [--duration 10m] [--max-mb 2048]
+ircollect mulder-prep --out DIR [--identity lab.txt] [--decode] [--copy] [--briefing F] [--questions F] [--force] <store|zip|acquisition folder>...
 ircollect fingerprint [--json]     How this machine is identified and which categories apply
 ircollect profiles [--all] [--profiles-dir DIR]
 ircollect version
@@ -1124,6 +1134,10 @@ ircollect version
 | `--no-push` | Don't upload |
 | `--keep` | Keep the unzipped folder |
 | `--defaults`, `--all`, `--only`, `--skip`, `--profile`, `--yes` | Selection without the menu (ignored by the GUI and `push`) |
+| `--encrypt-to` | Lab public key(s) to seal packages to (or `encrypt_to` in the settings file) |
+| `--ntp HOST`, `--trusted-time T` | Clock check against NTP, or a time read from a trusted clock (RFC 3339) |
+| `--since T` | Incremental: `last`, a duration (`72h`) or RFC 3339 time |
+| `--fleet` | Take the plan from the case server and report progress to its dashboard |
 
 **Command-specific flags:**
 
@@ -1132,7 +1146,7 @@ ircollect version
 | `collect` | `--no-shadow` |
 | `gui` | `--listen` (loopback only), `--ui-token`, `--no-browser` |
 | `remote` | `--host`, `--port`, `--user`, `--key`, `--enable`, `--host-key` |
-| `cloud` | `--provider`, `--tenant`, `--app-id`, `--cert-thumbprint`, `--aws-profile` |
+| `cloud` | `--provider`, `--tenant`, `--app-id`, `--cert-thumbprint`, `--aws-profile`, `--kube-context`, `--okta-org` |
 
 **Environment variables:**
 
@@ -1141,6 +1155,7 @@ ircollect version
 | `IRCOLLECT_SSH_PASSWORD` | Remote SSH password (instead of the prompt) |
 | `IRCOLLECT_ENABLE_PASSWORD` | Cisco enable password |
 | `IRCOLLECT_TOKEN` | Case server token for `serve` |
+| `OKTA_API_TOKEN` | Okta API token for `cloud --provider okta` (read at run time, never stored) |
 
 **Exit codes:** 0 success, 1 error, 2 usage error. `verify` returns 1 when
 it finds problems.
@@ -1151,17 +1166,18 @@ it finds problems.
 
 | Area | Limit |
 |---|---|
-| Testing | Windows, real ESXi and vCenter, and real network devices other than a simulated Cisco IOS XE have not been tested yet. Run each kit once in a lab before a case. |
-| Windows versions | Needs Windows 10 or Server 2016 or later (a requirement of the current Go toolchain). For Windows 7, 8.1, Server 2008 R2 and 2012 R2, build a legacy binary with Go 1.20 and test it. |
-| Locked files | Without KAPE, `$MFT`, `$J` and `$LogFile` aren't collected. Other locked files use a shadow copy. |
+| Testing | Windows (including the legacy build on Windows 7/2008 R2), real ESXi and vCenter, and real network devices other than a simulated Cisco IOS XE have not been tested yet. Arista, Aruba CX, NetScaler and MikroTik profiles are written from documentation. Run each kit once in a lab before a case. |
+| Windows versions | Normal kits: Windows 10 / Server 2016 or later. Legacy kits (Go 1.20): Windows 7 SP1, 8.1, Server 2008 R2, 2012, 2012 R2. |
+| Raw NTFS | Reads NTFS volumes only (not ReFS or BitLocker-locked volumes that are not unlocked). |
 | Network devices | Command output only; no file copies. Device-side logs are limited to what the device keeps. |
-| Remote copies | File timestamps from SSH copies aren't recorded (content hashes are). |
-| YARA-X on Linux | Dynamically linked against glibc. On ESXi and minimal appliances the scan falls back to IOC checks. |
+| YARA-X | Linux builds are static (static-pie) and need no libraries: checked offline on Alpine (musl) and CentOS 6 (glibc 2.12). Not yet run on ESXi. The Windows build needs Windows 10+; old Windows and 32-bit fall back to indicator scanning. |
+| Clock | ircollect measures and records clock error but never sets the clock; corrections are applied in the lab. |
+| Encrypted packages | The case server cannot check sealed packages' contents; the lab does, with the identity. A lost identity means lost evidence. |
 | Windows on ARM | Uses the x64 YARA-X engine under emulation. |
 | Filename indicators | Patterns that use regex features Go doesn't support (e.g. look-ahead) are skipped and counted. In the bundled set (signature-base, commit 44e4129) all 3,849 load. |
 | Notices | At most 50 listed per rule (all counted). |
 | User-files limits | 20,000 files per folder, 6 levels, 5,000 per directory; caches and package folders skipped. |
-| Encryption | Packages are protected in transit (pinned TLS) but not encrypted at rest. Use encrypted storage on the server and for transport. |
+| Encryption | Without `encrypt_to`, packages are protected in transit (pinned TLS) only. Set it to seal them at rest ([21.2](#212-encrypted-packages)). |
 | THOR Lite | Not bundled (licence). Its flags in the profiles must be checked against your version. |
 | M365 | Cmdlet names follow Microsoft-Extractor-Suite and may change between versions. |
 
@@ -1209,7 +1225,8 @@ ircollect.exe acquire disk --device \\.\PhysicalDrive1 --split-gb 4 --verify --o
 | Hashes | MD5 and SHA-256 of the whole image, plus SHA-256 of each part |
 | Bad sectors | A failing read is retried sector by sector; unreadable sectors are zero-filled and their offsets listed in `acquisition.json` |
 | `--split-gb N` | Parts of N GB (`.001`, `.002`, …): use 4 for FAT32 drives |
-| `--verify` | Re-reads the written image and compares hashes |
+| `--format e01` | EWF-E01 instead of raw: compressed, `.E01`/`.E02` segments, hashes stored inside (see [21.10](#2110-e01-disk-images)) |
+| `--verify` | Re-reads the written image and compares hashes (E01: decodes every chunk) |
 | Space check | Refuses to start if the output drive has less free space than the disk |
 
 Write the image to a **different** drive from the one being imaged.
@@ -1289,3 +1306,287 @@ details: `integrations/mulder/README.md` in the source.
 > `quarantine/` holds restored, possibly malicious files. Keep the evidence
 > folder inside an isolated analysis environment.
 
+---
+
+## 21. Field operations: sites, security products and old systems
+
+This chapter covers what 0.4 added for real engagements: a site of 50–100
+machines, EDR in the way, Windows 7 servers nobody can patch, clocks nobody
+set, and packages that must stay confidential.
+
+### 21.1 Clock trust
+
+Every timeline depends on the collector's clock. ircollect measures it before
+collecting and records the result in the manifest (`clock` field), so the lab
+can correct times later even if nobody fixes the clock on the day.
+
+| Method | How | When to use |
+|---|---|---|
+| Case server | Automatic when a server is configured | Always, if the server's own clock is set (run it with NTP) |
+| NTP | `--ntp pool.ntp.org` (or a site NTP server); GUI: **Check with NTP** | When the site has NTP or internet |
+| Trusted time | `--trusted-time 2026-11-29T14:05:00+05:30`; GUI: type the time from a phone or radio clock and press **Record** | Offline sites |
+| Device (SSH) | Automatic for SSH collections: the device's `date -u` against the collector | ESXi, Linux, appliances |
+
+A difference of **2 minutes or more** prints `!!! CLOCK WARNING` (GUI: a red
+banner on the machine and run steps) with the correction to apply, for example
+*add +612 s to this machine's timestamps*.
+
+ircollect never changes the system clock: that would alter evidence and the
+logs you are about to collect. The correction is applied in the lab instead.
+`mulder-prep` writes `clock-corrections.json` and a **Clock corrections**
+section in `MULDER.md`, using the best measurement for each source (NTP, then
+trusted time, then the case server, with device offsets added). The Mulder
+extension reports the offset in `ircollect_sources` and in indexed text
+headers.
+
+### 21.2 Encrypted packages
+
+Packages can be sealed so that only the lab can open them. The field kit, the
+case server and anyone who copies the USB drive see ciphertext only.
+
+```
+# once, in the lab (keep the identity file off field kits)
+ircollect keygen --out lab-identity.txt
+#   prints a public key: age1....
+
+# field: put the public key in ircollect.json
+"encrypt_to": ["age1..."]          or   --encrypt-to age1...
+
+# lab
+ircollect verify --identity lab-identity.txt ircollect-store
+ircollect decrypt --identity lab-identity.txt <package.zip.age>
+ircollect mulder-prep --identity lab-identity.txt --out ev ircollect-store
+```
+
+| Item | Detail |
+|---|---|
+| Format | [age](https://age-encryption.org) (X25519, ChaCha20-Poly1305) via `filippo.io/age` |
+| Files | `<package>.zip.age`, a `.meta.json` sidecar (case, source, host, both hashes; no evidence) and `.sha256` of the ciphertext |
+| Plaintext | Written only to the output folder while the package is built, then deleted (kept with `--keep`) |
+| Several keys | List more than one public key to let two labs (or a backup key) open the packages |
+| Server | Stores and hashes sealed packages but cannot check their contents; the ledger marks them `sealed` |
+| Lab checks | `verify --identity` decrypts to a temporary folder, checks the plaintext hash against the sealed record, then every artifact |
+
+Losing the lab identity means losing the evidence. Back it up offline.
+
+### 21.3 Per-host upload tokens
+
+With a shared case token, anyone holding the kit can upload anything as
+anyone. Per-host tokens limit the damage of a lost kit.
+
+1. The collector checks in with the case token and asks for a host token
+   (`/api/enroll`). The server signs one bound to that machine's source ID,
+   valid for 30 days (`serve --host-token-days N`).
+2. The upload uses the host token. The server refuses a package whose source
+   ID differs from the token's.
+3. Start the server with `--require-host-tokens` to refuse uploads made with
+   the bare case token.
+4. Block a machine (lost laptop, suspicious uploads):
+   `ircollect revoke --store ircollect-store <source-id> --reason "kit lost"`.
+   Its tokens stop working immediately and it cannot enrol again.
+
+Old servers without enrolment are handled: the collector prints a note and
+uses the case token.
+
+### 21.4 Fleet mode (50–100 machines)
+
+```
+# case server, with a plan and the list of machines in scope
+ircollect serve --store store --token T --plan plan.yaml --expect hosts.txt --require-host-tokens
+
+# plan.yaml
+days: 14
+only: [windows/system, windows/volatile, windows/eventlogs, windows/persistence, windows/ntfs_metadata]
+skip: [windows/browsers]
+note: "Phase 1 triage"
+
+# hosts.txt (one per line: name[,ip])
+DC01,10.0.0.5
+FS01
+WKS-0042,10.0.3.42
+```
+
+Each machine runs the same command (from GPO, PsExec, SSH or by hand):
+
+```
+ircollect.exe collect --fleet --config \\fileserver\ir$\ircollect.json --since last
+```
+
+`--fleet` fetches the plan, runs it without questions, and reports
+*collecting → uploading → done* (or *failed* with the reason) to the server.
+
+Watch progress:
+
+- **Dashboard:** `https://<server>:8443/dashboard` (any user name, the case
+  token as password; refreshes every 15 s). Rows: done, in progress, failed,
+  and **expected but not seen** from `hosts.txt`.
+- **Command line:** `ircollect fleet --config ircollect.json`.
+
+Deployment snippets:
+
+```
+# PsExec, from an admin host (cmd.exe; the kit on a read-only share)
+for /f "tokens=1 delims=," %h in (hosts.txt) do start "" /b psexec \\%h -s -accepteula \\fs01\ir$\ircollect.exe collect --fleet --config \\fs01\ir$\ircollect.json
+
+# GPO: Computer Configuration > Preferences > Scheduled Tasks > Immediate Task (At least Windows 7)
+#   run as NT AUTHORITY\SYSTEM: \\fs01\ir$\ircollect.exe collect --fleet --config \\fs01\ir$\ircollect.json
+
+# Linux / ESXi over SSH
+while read h; do ssh -n root@$h 'cd /tmp/ir && ./ircollect collect --fleet --config ircollect.json' & done < linux-hosts.txt; wait
+```
+
+Machine accounts (SYSTEM) need read access to the share. Give the share no
+write access: packages go to the case server, not back to the share.
+
+### 21.5 Incremental collection
+
+A second pass on the same machines only needs what changed.
+
+| `--since` value | Meaning |
+|---|---|
+| `last` | Ask the case server when this machine's newest package was collected |
+| `72h`, `336h` (Go durations: `h`, `m`, `s`) | Relative to now |
+| `2026-11-20T00:00:00Z` | A fixed time |
+
+Effects: log folders marked `incremental` in the profiles (`/var/log`,
+`winevt\Logs`, ESXi and vCenter logs, macOS logs) skip files not modified
+since then; the key event logs are exported with a `TimeCreated` filter; the
+Linux journal is queried from that time; Okta's System Log starts there.
+Configuration, persistence, accounts and running state are always collected
+in full, because "unchanged" can't be decided for them. The manifest notes how
+many files were skipped.
+
+### 21.6 Old Windows (7, 8.1, Server 2008 R2, 2012 R2)
+
+Go dropped Windows 7/8 after Go 1.20, so the normal build won't start there.
+The kits now include:
+
+| Kit | Use for |
+|---|---|
+| `ircollect-kit-windows-legacy-amd64` | Windows 7 SP1, 8.1, Server 2008 R2, 2012, 2012 R2 (64-bit) |
+| `ircollect-kit-windows-legacy-386` | The same, 32-bit (no YARA-X: indicator scanning only) |
+
+They are built with Go 1.20.14 and older pinned libraries (`go.legacy.mod`,
+`-tags legacy`). The build script needs that toolchain:
+`go install golang.org/dl/go1.20.14@latest && go1.20.14 download`. The whole
+test suite passes under it.
+
+What changes on an old machine:
+
+| Situation | Handling |
+|---|---|
+| PowerShell 2 (Windows 7 / 2008 R2 default) | Fingerprint uses WMI and plain output (no CIM, no JSON). Tagged `ps2`: processes, services, profiles, WMI subscriptions and AV products use `Get-WmiObject` versions |
+| PowerShell before 5.1 | Tagged `ps-legacy`: process hashes use .NET SHA-256 (no `Get-FileHash`); local users come from WMI and ADSI (no `Get-LocalUser`) |
+| NT 6.1 and older | Tagged `windows-legacy`: `netstat -ano` instead of `Get-NetTCPConnection`; no Defender cmdlets (registry-based Defender/SCEP/Security Essentials settings and exclusions are read on every version); no `fsutil usn readjournal` (the raw `$J` copy covers it) |
+| PowerShell missing or blocked | Fingerprint falls back to `wmic`, `reg`, `net session` and `sc query` |
+| No `Get-Disk` | Disk listing uses `wmic diskdrive` |
+| Only Internet Explorer | The legacy build opens the text menu by default; `ircollect gui` still works if a modern browser is installed |
+
+Not yet tested on real Windows 7/2008 R2 machines. Run the legacy kit on a lab
+VM of each version first. YARA-X's Windows build targets Windows 10 and later
+and will probably not start on Windows 7; the scan then falls back to hash,
+filename and C2 indicators.
+
+### 21.7 Locked NTFS files without KAPE or shadow copies
+
+ircollect reads NTFS directly from the volume (`\\.\C:`) with the go-ntfs
+parser (Velocidex, Apache-2.0). The new `windows/ntfs_metadata` category
+(default on, needs administrator) copies `$MFT`, `$Extend\$UsnJrnl:$J`
+(sparse head skipped), `$LogFile`, `$Secure:$SDS` and `$Boot`. Locked files in
+other categories are read the same way first, with a shadow copy as the
+fallback; artifacts read this way are marked `via_raw_ntfs` in the manifest.
+The user-files inventory reads the MFT too when running as administrator,
+which is much faster than walking folders.
+
+### 21.8 EDR and antivirus
+
+Each kit now contains `EDR-ALLOWLIST.md` and `EDR-ALLOWLIST.csv`: SHA-256,
+size and signer of every executable in the kit, what each one is for, the
+behaviour EDR will see (raw disk reads, hive copies, encoded PowerShell,
+shadow copies, a kernel driver for memory capture) and where hash and signer
+allow rules go in Defender for Endpoint, CrowdStrike and SentinelOne. Send it
+to the client's security team before the visit, and allow by hash or signer,
+not by folder.
+
+**Code signing.** A signed collector is easier to allow and survives kit
+rebuilds. `scripts/build-kit.sh` signs when you provide a certificate:
+
+| Platform | Variables | Tool |
+|---|---|---|
+| Windows | `SIGN_PFX`, `SIGN_PFX_PASS`, optional `SIGN_TS` (timestamp URL) | `osslsigncode` (`brew install osslsigncode`), Authenticode SHA-256 with an RFC 3161 timestamp |
+| macOS | `APPLE_SIGN_ID` ("Developer ID Application: …"), optional `NOTARY_PROFILE` | `codesign` with hardened runtime; `notarytool` submits the kit zip |
+
+Without these variables the kits are unsigned and the allowlist says so. A
+public code-signing certificate (OV or EV) comes from a CA such as DigiCert,
+Sectigo or GlobalSign; since 2023 the private key must live on a hardware
+token or cloud HSM, so `osslsigncode` needs the matching PKCS#11 engine or the
+CA's signing service. Only ircollect itself is signed; bundled third-party
+tools keep their own signatures (WinPmem is signed by Velocidex; YARA-X is
+unsigned), so allow those by hash.
+
+### 21.9 KAPE
+
+KAPE is not free for this kind of work. Kroll offers it free only for
+non-commercial use; using it on client networks or in paid engagements needs
+a **KAPE Enterprise** licence (annual). Get it from Kroll's KAPE page
+(kroll.com, search "KAPE Enterprise"), or ask Kroll whether your
+organisation already holds one. Read the licence for its terms on copying
+KAPE onto client systems and USB kits; this guide could not confirm them.
+
+Once you have a licensed copy:
+
+```
+KAPE_DIR=~/Tools/KAPE scripts/build-kit.sh
+```
+
+The Windows kits get `tools/KAPE/` and `LICENSES/KAPE-NOTICE.txt`, and the
+`windows/kape` category runs it. Keep kits with KAPE out of git and out of
+the hands of anyone your licence doesn't cover. Since 0.4, raw NTFS reading
+(21.7) covers `$MFT`, `$J` and locked files without KAPE; KAPE remains useful
+for its target and module library.
+
+### 21.10 E01 disk images
+
+```
+ircollect acquire disk --device \\.\PhysicalDrive1 --format e01 --verify --out E:\evidence
+```
+
+| Item | Detail |
+|---|---|
+| Format | EWF-E01 (EnCase 6-style layout; libewf reports it as "linen 5"), read by EnCase, FTK, X-Ways, Autopsy, `ewfmount` |
+| Compression | zlib per 32 KiB chunk; chunks that don't compress are stored raw with a checksum |
+| Segments | `.E01`, `.E02` … of 2 GB by default; `--split-gb N` changes it |
+| Hashes | MD5 and SHA-1 stored inside the image; SHA-256 of the media and of every segment in `acquisition.json` |
+| `--verify` | Decodes every chunk and checks every section checksum and the stored MD5 against the media hash |
+| Checked with | libewf's `ewfverify`, `ewfinfo` and `ewfexport` in the test suite (byte-identical export) |
+| Stopped early | The volume section is rewritten so the partial image still opens |
+
+The GUI has the same choice (E01 is the default there).
+
+### 21.11 More platforms
+
+| Platform | How | Detection |
+|---|---|---|
+| Arista EOS | `remote`, show commands plus read-only `bash` inspection of flash, extensions and `/persist` | `show version` |
+| HPE Aruba Networking AOS-CX | `remote`, show commands | `show version` |
+| NetScaler ADC / Gateway | `remote`, show commands plus `shell` listings and hashes of known web-shell paths, tails of `bash.log`, `ns.log` and the HTTP logs | `show ns version` / `show version` |
+| MikroTik RouterOS | `remote` (log in as `user+ct`), print and export commands; RouterOS's pager is answered with "dump" | `/system resource print` |
+| Kubernetes | `cloud --provider kubernetes [--kube-context C]`: workloads, RBAC, webhooks, events, secret *metadata* only, optional kube-system logs | current kubectl context; the source ID comes from the kube-system namespace UID |
+| Okta | `cloud --provider okta --okta-org https://<org>.okta.com` with `OKTA_API_TOKEN` set: System Log, users, admins, API tokens, apps, IdPs, policies, zones, hooks | `/api/v1/users/me` |
+
+The four network profiles were written from vendor documentation and are not
+yet tested on real devices; check the first collection on each. Kubernetes was
+tested against a k3s cluster. Okta was tested against a simulated API
+(pagination, rate limits, token handling). The Okta token is read from the
+environment at run time and never written to the package.
+
+Not covered: Ivanti Connect Secure has no shell; use Ivanti's Integrity
+Checker Tool and export the logs from its admin console. Google Workspace is
+not included yet.
+
+### 21.12 Remote file timestamps
+
+Files copied over SSH (ESXi, Linux, appliances) now keep their original
+modification time and size in the manifest (`orig_mtime`). Listing uses
+`find -printf` where GNU find exists and falls back to `stat` (GNU, BusyBox
+and BSD forms) or `date -r` elsewhere. Tested on Alpine (BusyBox) and Debian.

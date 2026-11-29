@@ -169,7 +169,7 @@ func (s *Session) doUserFiles(ctx context.Context, it *profile.Item, dir string,
 	}
 	roots := s.roots(it, userfiles.DefaultRoots(), dir)
 	a.Command = "inventory of " + strings.Join(roots, ", ")
-	entries, err := userfiles.Inventory(ctx, userfiles.Options{Roots: roots, Days: days, MaxSizeMB: maxMB, Exclude: s.excludes(),
+	entries, err := userfiles.Inventory(ctx, userfiles.Options{Roots: roots, Days: days, MaxSizeMB: maxMB, Exclude: s.excludes(), UseMFT: s.Source.IsAdmin,
 		Progress: func(m string) { s.logf("     %s", m) }})
 	if err != nil && len(entries) == 0 {
 		a.Error = err.Error()

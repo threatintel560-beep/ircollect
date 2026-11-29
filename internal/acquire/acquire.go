@@ -28,6 +28,7 @@ type Session struct {
 	OutRoot  string
 	ToolsDir string
 	Progress func(string)
+	Clock    []model.ClockCheck
 }
 
 var unsafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
@@ -66,7 +67,7 @@ type Result struct {
 // finish writes acquisition.json (and its .sha256) into dir.
 func (s *Session) finish(dir string, item model.AcqItem) (*Result, error) {
 	rec := &model.Acquisition{Schema: model.AcquisitionSchema, ToolVersion: model.Version, ToolSHA256: selfHash(),
-		Case: s.Case, Operator: s.Operator, Source: s.Source, Items: []model.AcqItem{item}}
+		Case: s.Case, Operator: s.Operator, Source: s.Source, Items: []model.AcqItem{item}, Clock: s.Clock}
 	b, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
 		return nil, err

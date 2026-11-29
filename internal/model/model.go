@@ -11,7 +11,7 @@ import (
 )
 
 // Version of the collector, stamped into every manifest.
-var Version = "0.3.0-collector+mulder"
+var Version = "0.4.0-collector+mulder"
 
 // Source kinds.
 const (
@@ -143,6 +143,7 @@ type Artifact struct {
 	OrigModTime *time.Time `json:"orig_mtime,omitempty"`
 	OrigSize    int64      `json:"orig_size,omitempty"`
 	ViaShadow   bool       `json:"via_shadow_copy,omitempty"`
+	ViaRawNTFS  bool       `json:"via_raw_ntfs,omitempty"`
 	Truncated   bool       `json:"truncated,omitempty"`
 	// Encoding is set when a possibly-malicious file was stored neutralised
 	// (e.g. "xor:ircollect") so antivirus does not quarantine the package.
@@ -150,6 +151,20 @@ type Artifact struct {
 	Encoding   string `json:"encoding,omitempty"`
 	OrigSHA256 string `json:"orig_sha256,omitempty"`
 	Reason     string `json:"reason,omitempty"` // why the operator included it
+}
+
+// ClockCheck records how far the source's clock was from a trusted
+// reference when collecting. Evidence timestamps are never altered: add
+// OffsetSeconds to the source's local timestamps to get reference time.
+type ClockCheck struct {
+	Method        string    `json:"method"` // case-server | ntp | manual
+	Reference     string    `json:"reference"`
+	MeasuredAt    time.Time `json:"measured_at"`
+	LocalTime     string    `json:"local_time"`
+	ReferenceTime string    `json:"reference_time"`
+	OffsetSeconds float64   `json:"offset_seconds"`
+	RTTMillis     int64     `json:"rtt_ms,omitempty"`
+	Warning       string    `json:"warning,omitempty"`
 }
 
 // FindingSummary counts threat-scan results in a package.
@@ -178,6 +193,7 @@ type Manifest struct {
 	Actions     []Action        `json:"actions"`
 	Artifacts   []Artifact      `json:"artifacts"`
 	Findings    *FindingSummary `json:"findings,omitempty"`
+	Clock       []ClockCheck    `json:"clock,omitempty"`
 	Notes       []string        `json:"notes,omitempty"`
 }
 
@@ -199,6 +215,7 @@ type Acquisition struct {
 	Operator    string       `json:"operator"`
 	Source      *Fingerprint `json:"source"`
 	Items       []AcqItem    `json:"items"`
+	Clock       []ClockCheck `json:"clock,omitempty"`
 }
 
 // AcqItem is one acquired object.
@@ -248,6 +265,9 @@ type LedgerEntry struct {
 	SHA256     string    `json:"sha256"`
 	ClientTime string    `json:"client_time,omitempty"`
 	ClockSkew  string    `json:"clock_skew,omitempty"`
+	Sealed     bool      `json:"sealed,omitempty"`
+	TokenKind  string    `json:"token_kind,omitempty"`
+	Collected  string    `json:"collected,omitempty"`
 	Warnings   []string  `json:"warnings,omitempty"`
 	PrevHash   string    `json:"prev_hash"`
 	Hash       string    `json:"hash"`

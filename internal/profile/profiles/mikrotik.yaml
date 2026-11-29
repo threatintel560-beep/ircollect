@@ -1,0 +1,177 @@
+id: "mikrotik"
+name: "MikroTik RouterOS"
+description: "Routers and access points. Read-only print and export commands."
+kind: "network"
+match: ["mikrotik"]
+session: "interactive"
+notes:
+  - "Written from vendor documentation and not yet run against a live device: check the first collection and report commands that fail on your release."
+  - "Log in as <user>+ct (for example admin+ct) so RouterOS sends plain text without colours or terminal queries."
+  - "export hides passwords and keys by default (RouterOS 7); do not add show-sensitive."
+  - "Scheduler scripts, SOCKS/proxy services, DNS static entries and unexpected users are the usual RouterOS persistence."
+categories:
+
+  - id: identity
+    name: "Identity and firmware"
+    description: "Resource, board, packages, history, clock"
+    default: true
+    items:
+      - id: system_resource_print
+        name: "/system resource print"
+        type: command
+        cmd: "/system resource print"
+      - id: system_routerboard_print
+        name: "/system routerboard print"
+        type: command
+        cmd: "/system routerboard print"
+      - id: system_package_print_without_paging
+        name: "/system package print without-paging"
+        type: command
+        cmd: "/system package print without-paging"
+      - id: system_history_print_without_paging
+        name: "/system history print without-paging"
+        type: command
+        cmd: "/system history print without-paging"
+      - id: system_clock_print
+        name: "/system clock print"
+        type: command
+        cmd: "/system clock print"
+      - id: system_ntp_client_print
+        name: "/system ntp client print"
+        type: command
+        cmd: "/system ntp client print"
+      - id: system_license_print
+        name: "/system license print"
+        type: command
+        cmd: "/system license print"
+
+  - id: config
+    name: "Configuration"
+    description: "Full configuration export (secrets hidden)"
+    default: true
+    items:
+      - id: export
+        name: "export"
+        type: command
+        cmd: "/export verbose"
+        timeout: 600
+
+  - id: logs
+    name: "Logs"
+    description: "Local log buffer"
+    default: true
+    items:
+      - id: log_print_without_paging
+        name: "/log print without-paging"
+        type: command
+        cmd: "/log print without-paging"
+
+  - id: access
+    name: "Users and services"
+    description: "Users, sessions, SSH keys, enabled services, certificates"
+    default: true
+    items:
+      - id: user_print_detail_without_paging
+        name: "/user print detail without-paging"
+        type: command
+        cmd: "/user print detail without-paging"
+      - id: user_active_print_detail_without_paging
+        name: "/user active print detail without-paging"
+        type: command
+        cmd: "/user active print detail without-paging"
+      - id: user_group_print_detail_without_paging
+        name: "/user group print detail without-paging"
+        type: command
+        cmd: "/user group print detail without-paging"
+      - id: user_ssh_keys_print_detail_without_pagin
+        name: "/user ssh-keys print detail without-paging"
+        type: command
+        cmd: "/user ssh-keys print detail without-paging"
+      - id: ip_service_print_detail_without_paging
+        name: "/ip service print detail without-paging"
+        type: command
+        cmd: "/ip service print detail without-paging"
+      - id: certificate_print_detail_without_paging
+        name: "/certificate print detail without-paging"
+        type: command
+        cmd: "/certificate print detail without-paging"
+
+  - id: persistence
+    name: "Persistence"
+    description: "Scheduler, scripts, files, proxies, DNS overrides"
+    default: true
+    items:
+      - id: system_scheduler_print_detail_without_pa
+        name: "/system scheduler print detail without-paging"
+        type: command
+        cmd: "/system scheduler print detail without-paging"
+      - id: system_script_print_detail_without_pagin
+        name: "/system script print detail without-paging"
+        type: command
+        cmd: "/system script print detail without-paging"
+      - id: file_print_detail_without_paging
+        name: "/file print detail without-paging"
+        type: command
+        cmd: "/file print detail without-paging"
+      - id: ip_socks_print
+        name: "/ip socks print"
+        type: command
+        cmd: "/ip socks print"
+      - id: ip_proxy_print
+        name: "/ip proxy print"
+        type: command
+        cmd: "/ip proxy print"
+      - id: ip_dns_print
+        name: "/ip dns print"
+        type: command
+        cmd: "/ip dns print"
+      - id: ip_dns_static_print_detail_without_pagin
+        name: "/ip dns static print detail without-paging"
+        type: command
+        cmd: "/ip dns static print detail without-paging"
+      - id: ip_firewall_nat_print_detail_without_pag
+        name: "/ip firewall nat print detail without-paging"
+        type: command
+        cmd: "/ip firewall nat print detail without-paging"
+
+  - id: runtime
+    name: "Runtime state"
+    description: "Interfaces, routes, neighbours, connections"
+    default: true
+    items:
+      - id: interface_print_detail_without_paging
+        name: "/interface print detail without-paging"
+        type: command
+        cmd: "/interface print detail without-paging"
+      - id: ip_address_print_without_paging
+        name: "/ip address print without-paging"
+        type: command
+        cmd: "/ip address print without-paging"
+      - id: ip_route_print_detail_without_paging
+        name: "/ip route print detail without-paging"
+        type: command
+        cmd: "/ip route print detail without-paging"
+      - id: ip_arp_print_without_paging
+        name: "/ip arp print without-paging"
+        type: command
+        cmd: "/ip arp print without-paging"
+      - id: ip_neighbor_print_detail_without_paging
+        name: "/ip neighbor print detail without-paging"
+        type: command
+        cmd: "/ip neighbor print detail without-paging"
+      - id: ip_firewall_filter_print_detail_without_
+        name: "/ip firewall filter print detail without-paging"
+        type: command
+        cmd: "/ip firewall filter print detail without-paging"
+      - id: ip_firewall_connection_print_without_pag
+        name: "/ip firewall connection print without-paging"
+        type: command
+        cmd: "/ip firewall connection print without-paging"
+      - id: interface_wireguard_peers_print_detail_w
+        name: "/interface wireguard peers print detail without-paging"
+        type: command
+        cmd: "/interface wireguard peers print detail without-paging"
+      - id: ppp_active_print_detail_without_paging
+        name: "/ppp active print detail without-paging"
+        type: command
+        cmd: "/ppp active print detail without-paging"
