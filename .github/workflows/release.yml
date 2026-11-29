@@ -1,0 +1,33 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+
+jobs:
+  kits:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build every field kit
+        # Downloads Go 1.27.4 and 1.20.14 (pinned) and every kit tool (pinned in
+        # scripts/kit-sources.lock). Kits are unsigned unless signing secrets exist.
+        run: |
+          if [ -n "${SIGN_PFX_B64:-}" ]; then
+            sudo apt-get install -y osslsigncode
+            echo "$SIGN_PFX_B64" | base64 -d > "$RUNNER_TEMP/sign.pfx"
+            export SIGN_PFX="$RUNNER_TEMP/sign.pfx"
+          fi
+          ./install.sh --all-kits --no-launch
+        env:
+          SIGN_PFX_B64: ${{ secrets.SIGN_PFX_B64 }}
+          SIGN_PFX_PASS: ${{ secrets.SIGN_PFX_PASS }}
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "ircollect $GITHUB_REF_NAME" \
+            --notes "Field kits for every platform. Check dist/kits/SHA256SUMS. See CHANGELOG.md. Kits are unsigned unless noted." \
+            dist/kits/ircollect-kit-*.zip dist/kits/SHA256SUMS

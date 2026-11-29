@@ -11,7 +11,7 @@ import (
 )
 
 // Version of the collector, stamped into every manifest.
-var Version = "0.4.0-collector+mulder"
+var Version = "0.4.1-collector+mulder"
 
 // Source kinds.
 const (

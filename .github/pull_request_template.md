@@ -1,0 +1,5 @@
+- [ ] `make check` passes (tests, Windows vet, licence register)
+- [ ] `make test-legacy` passes, if Windows code changed
+- [ ] New dependencies or kit tools are in THIRD-PARTY-LICENSES.md
+- [ ] No evidence, secrets or licensed software in the diff
+- [ ] Tested against: (real device / VM / unit tests only)

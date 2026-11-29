@@ -18,6 +18,26 @@ lab, where `ircollect verify` proves nothing changed on the way.
  └───────────────────────────────────────────────┘
 ```
 
+## Install (one step)
+
+```
+git clone <this repository> ircollect && cd ircollect
+./install.sh                 # macOS / Linux
+```
+
+On a Mac you can double-click `Install.command`; on Windows double-click
+`install.cmd` (needs Git for Windows). The installer checks the requirements,
+downloads Go if needed (official release, SHA-256 pinned), runs the tests,
+builds the field kit for this machine with its pinned tools and rules, installs
+an `ircollect` command, and opens the GUI. `./install.sh --all-kits` builds the
+kits for every platform into `dist/kits/` for USB. Tagged releases also publish
+the kits on the GitHub Releases page.
+
+See [REQUIREMENTS.md](REQUIREMENTS.md) for build and target requirements,
+[THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) for every bundled component
+and its licence, and [docs/USER-GUIDE.md](docs/USER-GUIDE.md) for operation.
+Licensed under [Apache-2.0](LICENSE).
+
 ## The operator decides what is collected
 
 `ircollect` started on a desktop (or `ircollect gui`) opens a point-and-click
@@ -86,7 +106,8 @@ servers, ESXi, SSH sessions and scripted collection.
 ## Building field kits
 
 ```
-scripts/build-kit.sh        # all six platforms into dist/kits/
+./install.sh --all-kits --no-launch   # all eight kits into dist/kits/ (fetches Go 1.20 for the legacy ones)
+scripts/build-kit.sh                  # the same, with your own Go toolchains
 ```
 
 Each kit contains the collector, YARA-X, the YARA Forge core rules, the
@@ -102,7 +123,8 @@ are pinned in the script:
 Every download is checked against `scripts/kit-sources.lock`, and a changed
 file stops the build. THOR Lite is supported but not bundled: Nextron requires
 registration and doesn't allow redistribution. Put your licensed copy in
-`tools/thor-lite/`.
+`tools/thor-lite/`. KAPE is handled the same way (`KAPE_DIR=...`). See
+THIRD-PARTY-LICENSES.md, section 3, for how to obtain both.
 
 ## Field kit layout
 
@@ -222,8 +244,11 @@ database, vm-support bundles, and show tech-support.
 ## Building
 
 ```
-make            # all platforms into dist/
-make test
+make install      # same as ./install.sh
+make kits         # every field kit
+make binaries     # bare binaries into dist/ (no tools or rules)
+make check        # tests, Windows vet, licence register
+make test-legacy  # Go 1.20 build used for Windows 7 to 2012 R2
 ```
 
 Builds are static (`CGO_ENABLED=0`), so the Linux binary also runs on ESXi.

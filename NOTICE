@@ -1,0 +1,27 @@
+ircollect (collector+mulder)
+Copyright 2026 The ircollect authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The compiled collector includes code from the Go modules listed in
+THIRD-PARTY-LICENSES.md, each under its own permissive licence
+(BSD-3-Clause, MIT, Apache-2.0, ISC).
+
+Field kits built by scripts/build-kit.sh additionally contain third-party
+tools and detection content that are downloaded at build time, pinned by
+SHA-256 in scripts/kit-sources.lock, and shipped with their own licence
+texts in each kit's LICENSES/ folder:
+
+  YARA-X            Copyright The YARA-X Authors (VirusTotal)     BSD-3-Clause
+  YARA Forge rules  YARA Forge project and the individual rule    per rule (CC BY-SA 4.0,
+                    authors named in each rule's metadata          DRL 1.1, BSD-2-Clause,
+                                                                   Apache-2.0, CC BY 4.0, MIT,
+                                                                   Volexity licence)
+  signature-base    Florian Roth / Nextron Systems                Detection Rule License 1.1
+  IOC lists
+  WinPmem           Velocidex                                     Apache-2.0
+  AVML              Microsoft Corporation                         MIT
+
+KAPE (Kroll) is never part of this repository or of a default kit. An
+operator may add their own licensed copy at build time (KAPE_DIR); it then
+remains under Kroll's licence terms only.

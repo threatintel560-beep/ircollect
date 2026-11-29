@@ -1,7 +1,7 @@
 // Module file for the legacy Windows build (Windows 7 SP1, 8.1, Server 2008 R2,
 // 2012/2012 R2). Go 1.20 is the last toolchain that targets them, so the
 // dependencies are pinned to the newest releases that still build with it.
-// Build: scripts/build-legacy.sh  (GOTOOLCHAIN=local go1.20.14 build -tags legacy -modfile=go.legacy.mod)
+// Build: scripts/build-kit.sh builds it with (GOTOOLCHAIN=local go1.20.14 build -tags legacy -modfile=go.legacy.mod)
 module ircollect
 
 go 1.20

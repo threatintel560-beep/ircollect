@@ -25,7 +25,7 @@ YARAFORGE_TAG="20261115"                                   # rule package, 2026-
 SIGBASE_COMMIT="44e41291758060ee99db6ab9022d8e93f55f5125"  # signature-base, 2026-11-13
 WINPMEM_TAG="v4.0.rc1"                                     # WinPmem, signed winpmem_mini_x64_rc2.exe
 AVML_TAG="v0.21.0"                                         # AVML, released 2026-10-09
-VERSION="${VERSION:-0.4.0-collector+mulder}"
+VERSION="${VERSION:-0.4.1-collector+mulder}"
 PLATFORMS="${PLATFORMS:-windows-amd64 windows-arm64 windows-legacy-amd64 windows-legacy-386 linux-amd64 linux-arm64 darwin-arm64 darwin-amd64}"
 GO120="${GO120:-$HOME/go/bin/go1.20.14}"
 SIGN_TS="${SIGN_TS:-http://timestamp.digicert.com}"
@@ -37,6 +37,17 @@ KITS="$ROOT/dist/kits"
 mkdir -p "$DL" "$KITS"
 touch "$LOCK"
 
+# Portable helpers: macOS has shasum, most Linux has sha256sum, Git Bash on
+# Windows has sha256sum but no zip.
+if command -v sha256sum >/dev/null 2>&1; then sha256() { sha256sum "$@"; }
+else sha256() { shasum -a 256 "$@"; }; fi
+mkzip() { # zipfile dir   (run from the dir's parent)
+  if command -v zip >/dev/null 2>&1; then zip -qr "$1" "$2"
+  elif command -v python3 >/dev/null 2>&1; then python3 -I -m zipfile -c "$1" "$2"
+  elif command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -Command "Compress-Archive -Path '$2' -DestinationPath '$1'"
+  else echo "need zip, python3 or PowerShell to create $1" >&2; exit 1; fi
+}
+
 fetch() { # url name
   url="$1"; name="$2"; out="$DL/$name"
   if [ ! -f "$out" ]; then
@@ -44,7 +55,7 @@ fetch() { # url name
     curl -fsSL --retry 3 -o "$out.part" "$url"
     mv "$out.part" "$out"
   fi
-  sum="$(shasum -a 256 "$out" | cut -d' ' -f1)"
+  sum="$(sha256 "$out" | cut -d' ' -f1)"
   locked="$(grep " $name\$" "$LOCK" | cut -d' ' -f1 || true)"
   if [ -z "$locked" ]; then
     echo "$sum $name" >> "$LOCK"
@@ -121,7 +132,7 @@ write_allowlist() { # kit dir, platform
   echo "platform,file,sha256,size_bytes,signer,purpose" > "$csv"
   (cd "$K" && find . -type f \( -name '*.exe' -o -name '*.dll' -o -name '*.sys' -o -name ircollect -o -name yr -o -name 'avml*' \) | sort) | while read -r f; do
     rel="${f#./}"
-    echo "$p,$rel,$(shasum -a 256 "$K/$rel" | cut -d' ' -f1),$(wc -c < "$K/$rel" | tr -d ' '),$(signer_of "$K/$rel"),$(purpose_of "$rel")" >> "$csv"
+    echo "$p,$rel,$(sha256 "$K/$rel" | cut -d' ' -f1),$(wc -c < "$K/$rel" | tr -d ' '),$(signer_of "$K/$rel"),$(purpose_of "$rel")" >> "$csv"
   done
   { sed "s/@PLATFORM@/$p/; s/@VERSION@/$VERSION/" "$ROOT/scripts/edr-allowlist-template.md"
     echo; echo "## Files in this kit"; echo
@@ -216,6 +227,9 @@ for p in $PLATFORMS; do
   cp "$DL/sigbase-$SIGBASE_COMMIT-LICENSE" "$K/LICENSES/signature-base-DRL-1.1.txt"
   cp "$DL/yara-x-$YARAX_VERSION-LICENSE" "$K/LICENSES/yara-x-BSD-3-Clause.txt"
   cp "$DL/yara-forge-$YARAFORGE_TAG-README.md" "$K/LICENSES/yara-forge-README.md"
+  cp "$ROOT/LICENSE" "$K/LICENSES/ircollect-Apache-2.0.txt"
+  cp "$ROOT/NOTICE" "$K/LICENSES/NOTICE.txt"
+  cp "$ROOT/THIRD-PARTY-LICENSES.md" "$K/LICENSES/THIRD-PARTY-LICENSES.md"
   cp "$ROOT/ircollect.json.example" "$K/ircollect.json.example"
   cp "$ROOT/scripts/kit-README.txt" "$K/README.txt"
   cp "$ROOT/scripts/tools-README.txt" "$K/tools/README.txt"
@@ -231,13 +245,13 @@ Add your own rules as .yar files in rules/yara and your own indicators in rules/
 (hash-*.txt, filename-*.txt, c2-*.txt, same formats).
 EOF
   write_allowlist "$K" "$p"
-  (cd "$K" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 shasum -a 256 > SHA256SUMS)
-  (cd "$KITS" && rm -f "ircollect-kit-$p.zip" && zip -qr "ircollect-kit-$p.zip" "ircollect-kit-$p")
+  (cd "$K" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sh -c 'if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi' _ > SHA256SUMS)
+  (cd "$KITS" && rm -f "ircollect-kit-$p.zip" && mkzip "ircollect-kit-$p.zip" "ircollect-kit-$p")
   if [ "$os" = darwin ] && [ -n "${NOTARY_PROFILE:-}" ] && [ -n "${APPLE_SIGN_ID:-}" ]; then
     echo "   notarising (this can take minutes)"
     xcrun notarytool submit "$KITS/ircollect-kit-$p.zip" --keychain-profile "$NOTARY_PROFILE" --wait
   fi
   echo "   $(du -sh "$KITS/ircollect-kit-$p.zip" | cut -f1)  dist/kits/ircollect-kit-$p.zip"
 done
-(cd "$KITS" && shasum -a 256 ircollect-kit-*.zip > SHA256SUMS)
+(cd "$KITS" && sha256 ircollect-kit-*.zip > SHA256SUMS)
 echo "Done. Kits and checksums are in dist/kits/"

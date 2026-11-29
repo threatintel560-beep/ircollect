@@ -1,5 +1,40 @@
+# build output and caches
 dist/
+.toolchain/
+__pycache__/
+*.pyc
+
+# evidence and case data: never commit
 ircollect-output/
 ircollect-store/
+*.zip.age
+*.E0[0-9]
+*.E[1-9][0-9]
+*.raw
+*.dd
+*.mem
+*.lime
+*.pcap
+*.pcapng
+!internal/ntfsraw/testdata/*.dd.gz
+
+# secrets: never commit
 ircollect.json
-__pycache__/
+server.secret
+*.key
+*.pem
+*.pfx
+*.p12
+*identity*.txt
+lab-key*
+.env
+
+# licensed third-party software supplied by the operator
+KAPE/
+kape.exe
+
+.DS_Store
+
+# THOR Lite: registered per user, no redistribution
+thor-lite/
+*.lic
